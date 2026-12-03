@@ -21,6 +21,10 @@ const SLI_FILE_REFRESH_MS = 1500;
 const ALERT_REFRESH_MS = 800;
 const COUNTRY_REFRESH_MS = 1000;
 const INIT_RETRY_MS = 30000;
+const CLEAR_RETRY_MS = 300;
+const HOOK_CHECK_MS = 1000;
+const HOOK_STABLE_MS = 60000;
+const HOOK_CARRY_MS = 5000;
 
 const COUNTRY_CODES = {
     de: 0x4445,
@@ -277,23 +281,99 @@ function isGuidanceActiveValue(v) {
     return false;
 }
 
+function pidAlive(pid) {
+    try { return fs.existsSync('/proc/' + pid); } catch (e) { return false; }
+}
+
+/**
+ * Watches one LD_PRELOAD hook (libbimmer-sli.so in HBAdasMgu, libbimmer-icon.so in navcontroller).
+ *
+ *   requested  the boot guard armed it this boot (its env file is there)
+ *   loaded     the hook itself says so: its marker file names a process that is alive
+ *   carrying   the hook's counter moved within the last few seconds (it is patching messages)
+ *   confirmed  that same process kept the hook loaded for stableMs: only then is the boot guard's
+ *              counter reset. Seeing the service the hooked process talks to proves nothing about
+ *              the hooked process, and a boot that ran without the hook must never confirm it.
+ *   disabled   the boot guard switched this build of the hook off
+ */
+function createHookMonitor(opts) {
+    const o = opts || {};
+    const alive = o.alive || pidAlive;
+    const stableMs = o.stableMs !== undefined ? o.stableMs : HOOK_STABLE_MS;
+    const checkMs = o.checkMs !== undefined ? o.checkMs : HOOK_CHECK_MS;
+    const carryMs = o.carryMs !== undefined ? o.carryMs : HOOK_CARRY_MS;
+    const st = { requested: false, loaded: false, carrying: false, confirmed: false, disabled: false, pid: null, count: null };
+    let lastCheck = null, sincePid = null, sinceAt = 0, countAt = null;
+
+    function confirm() {
+        st.confirmed = true;
+        if (!o.stateFile) return;
+        try {
+            if (fs.existsSync(o.stateFile) && String(fs.readFileSync(o.stateFile, 'utf8')).trim() !== '0') {
+                writeAtomic(o.stateFile, '0\n');
+            }
+        } catch (e) {}
+    }
+
+    function poll(now) {
+        const t = now || Date.now();
+        if (lastCheck !== null && t - lastCheck < checkMs && t >= lastCheck) return st;
+        lastCheck = t;
+        let pid = null, count = null;
+        try {
+            st.requested = !!o.envFile && fs.existsSync(o.envFile);
+            st.disabled = !!o.disabledFile && fs.existsSync(o.disabledFile);
+            if (st.requested && o.markerFile) {
+                const m = /^pid=(\d+) n=(\d+)/.exec(fs.readFileSync(o.markerFile, 'utf8'));
+                if (m && Number(m[1]) > 1 && alive(Number(m[1]))) { pid = Number(m[1]); count = Number(m[2]); }
+            }
+        } catch (e) { pid = null; count = null; }
+
+        if (pid === null) {
+            sincePid = null;
+            countAt = null;
+        } else if (pid !== sincePid) {
+            sincePid = pid;
+            sinceAt = t;
+            countAt = null;
+        } else {
+            if (count !== st.count) countAt = t;
+            if (!st.confirmed && t - sinceAt >= stableMs) confirm();
+        }
+        st.pid = pid;
+        st.count = count;
+        st.loaded = pid !== null;
+        st.carrying = st.loaded && countAt !== null && t - countAt < carryMs;
+        return st;
+    }
+
+    return { poll, status: () => Object.assign({}, st) };
+}
+
 function createOemBridge(opts) {
     const o = opts || {};
     const hub = o.someipHub;
     const log = o.log || (() => {});
     const sliFile = o.sliFile || path.join(o.run || '/run/bimmer-drive', 'sli');
-    const navEnvFile = o.navEnvFile || '/run/bimmer-drive-nav.env';
     const iconsDir = o.iconsDir || path.join(o.run || '/run/bimmer-drive', 'icons');
-    let lastCustomCheck = -5000;
-    let cachedCustomIcons = false;
+    const stateDir = o.state || '/var/opt/bimmer-drive';
+    const iconHook = o.iconHook || createHookMonitor({
+        envFile: o.navEnvFile || '/run/bimmer-drive-nav.env',
+        markerFile: o.iconMarker || '/tmp/bimmer-icon.hook',
+        stateFile: path.join(stateDir, 'nav-guard.state'),
+        disabledFile: path.join(stateDir, 'nav-guard.disabled'),
+    });
+    const sliHook = o.sliHook || createHookMonitor({
+        envFile: o.adasEnvFile || '/run/bimmer-drive-adas.env',
+        markerFile: o.sliMarker || '/tmp/bimmer-sli.hook',
+        stateFile: path.join(stateDir, 'adas-guard.state'),
+        disabledFile: path.join(stateDir, 'adas-guard.disabled'),
+    });
+    /* BMDRV_ icon ids only while navcontroller really has the hook loaded: with the env file alone
+       (library refused by the loader, navcontroller restarted stock) the alert would have no icon. */
     function isCustomIconsActive(now) {
         if (o.customIcons !== undefined) return !!o.customIcons;
-        const t = now || Date.now();
-        if (t - lastCustomCheck >= 3000) {
-            lastCustomCheck = t;
-            try { cachedCustomIcons = fs.existsSync(navEnvFile); } catch (e) { cachedCustomIcons = false; }
-        }
-        return cachedCustomIcons;
+        return iconHook.poll(now || Date.now()).loaded;
     }
 
     const st = {
@@ -316,6 +396,8 @@ function createOemBridge(opts) {
         countryCode: null,
         countryPushes: 0,
         countryError: null,
+        sliCarried: false,
+        hooks: null,
     };
 
     const catalogPath = o.catalog || '/etc/oap/someip/someip-interfaces.json';
@@ -470,6 +552,15 @@ function createOemBridge(opts) {
         });
     }
 
+    /* Withdraws our limit from 0xb51d. sliSentLimit only becomes null once the unit took the
+       sentinel, so a clear that could not go out (proxy busy or down, call rejected) is tried again. */
+    function clearAdas(now) {
+        st.sliLimit = null;
+        st.sliNext = null;
+        if (sliSentLimit === null || sliBusy || now - lastSliAt < CLEAR_RETRY_MS) return;
+        pushAdas(null, null, 0, now);
+    }
+
     function prepareCustomIcon(kind, now) {
         const custom = isCustomIconsActive(now);
         st.customIcons = custom;
@@ -615,16 +706,16 @@ function createOemBridge(opts) {
             ? w.country.trim().toLowerCase() : null;
         const needAdas = active || !!wantCountry;
         st.active = active;
+        const sliH = sliHook.poll(t);
+        const iconH = iconHook.poll(t);
+        st.hooks = {
+            sli: { requested: sliH.requested, loaded: sliH.loaded, confirmed: sliH.confirmed, disabled: sliH.disabled },
+            icon: { requested: iconH.requested, loaded: iconH.loaded, confirmed: iconH.confirmed, disabled: iconH.disabled },
+        };
 
         if (!needAdas) {
             syncSliFile(0, 0, 0, null, t);
-            if (sliSentLimit !== null) {
-                pushAdas(null, null, 0, t);
-                sliSentLimit = null;
-                sliSentNext = null;
-                st.sliLimit = null;
-                st.sliNext = null;
-            }
+            clearAdas(t);
             if (activeUid) sendClearAlert(true);
             countrySent = null;
             st.country = null;
@@ -649,13 +740,7 @@ function createOemBridge(opts) {
 
         if (!active) {
             syncSliFile(0, 0, 0, wantCountry, t);
-            if (sliSentLimit !== null) {
-                pushAdas(null, null, 0, t);
-                sliSentLimit = null;
-                sliSentNext = null;
-                st.sliLimit = null;
-                st.sliNext = null;
-            }
+            clearAdas(t);
             if (activeUid) sendClearAlert(true);
             return;
         }
@@ -666,12 +751,20 @@ function createOemBridge(opts) {
         const ndist = w.sliNextDist ? Math.max(0, Math.round(Number(w.sliNextDist))) : 0;
 
         syncSliFile(lim, nxt, ndist, wantCountry, t);
-        if (lim) {
+        /* While the hook in HBAdasMgu is patching AdasMgu's own messages it carries the limit inside
+           the real segment (street type, lanes, radius). Our own setValue would overwrite that with a
+           made-up segment once a second, so it only runs while the hook is not doing the job. */
+        st.sliCarried = !!(lim && sliH.carrying);
+        if (lim && st.sliCarried) {
+            st.sliLimit = lim;
+            st.sliNext = nxt;
+            if (sliSentLimit !== null) { sliSentLimit = null; sliSentNext = null; }
+        } else if (lim) {
             if (lim !== sliSentLimit || nxt !== sliSentNext || t - lastSliAt >= SLI_REFRESH_MS) {
                 pushAdas(lim, nxt, ndist, t);
             }
-        } else if (sliSentLimit !== null) {
-            pushAdas(null, null, 0, t);
+        } else {
+            clearAdas(t);
         }
 
         /* 2. Camera / Red-Light Alert Injection (`0xfb35`) */
@@ -740,6 +833,7 @@ function createOemBridge(opts) {
 
 module.exports = {
     createOemBridge,
+    createHookMonitor,
     encodeLimitEnum,
     encodeProfileEnum,
     buildAdasPayloads,

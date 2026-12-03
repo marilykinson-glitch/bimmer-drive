@@ -17,10 +17,15 @@
  *                 (Verified in AdasMgu disassembly at 0x1962d4..0x196393.)
  *
  * Fail-open: any missing/stale file, zero limit, or unexpected payload passes untouched.
+ *
+ * Liveness: once sendMessage is really being interposed, /tmp/bimmer-sli.hook is (re)written about
+ * every 2 s with "pid=<pid> n=<patched speed-limit messages>". bimmer-drive reads it to know the hook
+ * is loaded in a living process (boot guard confirmation) and whether it is carrying the limit.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +37,10 @@
 static const char *SLI_FILE = "/run/bimmer-drive/sli";
 static const char *TRACE_FLAG = "/tmp/bimmer-sli-trace";
 static const char *TRACE_LOG = "/tmp/bimmer-sli-trace.log";
+static const off_t TRACE_MAX_BYTES = 1048576;
+static const char *MARK_FILE = "/tmp/bimmer-sli.hook";
+static const char *MARK_TMP = "/tmp/bimmer-sli.hook.tmp";
+static const long MARK_EVERY_MS = 2000L;
 static const long SLI_STALE_MS = 5000L;
 static const long COUNTRY_STALE_MS = 15000L;
 static const uint16_t SVC_ADAS = 0xb51d;
@@ -54,11 +63,12 @@ typedef void (*msg_set_fn)(void *msg, const uint8_t *data, uint32_t len);
 typedef uint8_t (*send_msg_fn)(const void *self, const void *msg, uint32_t *session_id);
 typedef uint8_t (*send_async_fn)(const void *self, const void *msg, void *handler, const void *call_info);
 
-/* System V x86-64 ABI: struct > 16 bytes returns via hidden sret pointer in %rdi (matches C++ Message return). */
-typedef struct {
-    uint8_t raw[32];
-} capi_msg_ret_t;
-typedef capi_msg_ret_t (*send_block_fn)(const void *self, const void *msg, const void *call_info);
+/* sendMessageWithReplyAndBlock returns a CommonAPI::SomeIP::Message by value. That class is one
+ * std::shared_ptr (16 bytes) with a non-trivial destructor, so the System V x86-64 ABI returns it in
+ * memory: the caller passes the address of its 16-byte object as a hidden first argument (%rdi) and
+ * gets the same address back in %rax. Spelled out here, so nothing ever writes past those 16 bytes. */
+#define CAPI_MESSAGE_SIZE 16
+typedef void *(*send_block_fn)(void *sret, const void *self, const void *msg, const void *call_info);
 
 static msg_u16_fn g_get_service_id;
 static msg_u16_fn g_get_method_id;
@@ -109,10 +119,35 @@ typedef struct {
     uint8_t c2;
 } sli_state_t;
 
+static pthread_mutex_t g_state_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_trace_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_mark_mu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned long g_sli_patched;
+
+/* sendMessage is called from several threads: one writer of the marker at a time, the others skip. */
+static void touch_marker(void) {
+    static long last_ms = -100000;
+    if (pthread_mutex_trylock(&g_mark_mu) != 0) return;
+    long now = mono_ms();
+    if (now - last_ms >= MARK_EVERY_MS) {
+        last_ms = now;
+        int fd = open(MARK_TMP, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            char line[64];
+            int n = snprintf(line, sizeof(line), "pid=%ld n=%lu\n", (long)getpid(), g_sli_patched);
+            int good = n > 0 && n < (int)sizeof(line) && write(fd, line, (size_t)n) == (ssize_t)n;
+            close(fd);
+            if (good) (void)rename(MARK_TMP, MARK_FILE);
+        }
+    }
+    pthread_mutex_unlock(&g_mark_mu);
+}
+
 static void read_sli_state(sli_state_t *out) {
     static long last_check_ms = -1000;
     static sli_state_t cached = {0, 0, 0, 0, 0, 0, 0};
 
+    pthread_mutex_lock(&g_state_mu);
     long now = mono_ms();
     if (now - last_check_ms >= 50 || last_check_ms < 0) {
         last_check_ms = now;
@@ -157,6 +192,7 @@ static void read_sli_state(sli_state_t *out) {
         cached = next_st;
     }
     *out = cached;
+    pthread_mutex_unlock(&g_state_mu);
 }
 
 static uint8_t encode_limit_ng(int kmh) {
@@ -179,17 +215,24 @@ static void trace_packet(uint16_t meth, uint32_t len, const uint8_t *before, con
 
     static long last_log_ms[64];
     static int inited = 0;
+    pthread_mutex_lock(&g_trace_mu);
     if (!inited) {
         for (int i = 0; i < 64; i++) last_log_ms[i] = -10000;
         inited = 1;
     }
     long now = mono_ms();
     int bucket = (meth < 64) ? (int)meth : 63;
-    if (now - last_log_ms[bucket] < 500) return;
-    last_log_ms[bucket] = now;
+    int due = now - last_log_ms[bucket] >= 500;
+    if (due) last_log_ms[bucket] = now;
+    pthread_mutex_unlock(&g_trace_mu);
+    if (!due) return;
 
-    int fd = open(TRACE_LOG, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, 0666);
+    int fd = open(TRACE_LOG, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) return;
+    if (fstat(fd, &st) != 0 || st.st_size >= TRACE_MAX_BYTES) {
+        close(fd);
+        return;
+    }
 
     char line[512];
     int pos = snprintf(line, sizeof(line), "t=%ld meth=%u len=%u patched=%d before=", now, (unsigned)meth, (unsigned)len, patched);
@@ -215,6 +258,7 @@ static void trace_packet(uint16_t meth, uint32_t len, const uint8_t *before, con
 static void maybe_patch_message(const void *msg) {
     if (!msg) return;
     resolve_syms();
+    touch_marker();
     if (!g_get_service_id || !g_get_method_id || !g_get_body_data || !g_get_body_length || !g_set_payload_data) return;
 
     if (g_get_service_id(msg) != SVC_ADAS) return;
@@ -229,8 +273,9 @@ static void maybe_patch_message(const void *msg) {
     uint8_t buf[128];
     memcpy(buf, body, len);
     int patched = 0;
+    int sli_patched = 0;
 
-    if (st.active) {
+    if (st.active && st.cur_kmh >= 5 && st.cur_kmh <= 250) {
         if (meth == METH_CUR_SEG_NG2 && len == 11) {
             buf[10] = encode_limit_ng(st.cur_kmh);
             patched = 1;
@@ -244,6 +289,7 @@ static void maybe_patch_message(const void *msg) {
             buf[3] = encode_limit_ng(st.cur_kmh);
             patched = 1;
         }
+        sli_patched = patched;
     }
 
     if (st.country_active) {
@@ -258,6 +304,7 @@ static void maybe_patch_message(const void *msg) {
         }
     }
 
+    if (sli_patched) __sync_fetch_and_add(&g_sli_patched, 1UL);
     if (patched) {
         g_set_payload_data((void *)msg, buf, len);
         trace_packet(meth, len, body, buf, 1);
@@ -282,14 +329,14 @@ uint8_t _ZNK9CommonAPI6SomeIP10Connection25sendMessageWithReplyAsyncERKNS0_7Mess
     return g_real_send_async(self, msg, handler, call_info);
 }
 
-capi_msg_ret_t _ZNK9CommonAPI6SomeIP10Connection28sendMessageWithReplyAndBlockERKNS0_7MessageEPKNS_8CallInfoE(
-    const void *self, const void *msg, const void *call_info) {
+void *_ZNK9CommonAPI6SomeIP10Connection28sendMessageWithReplyAndBlockERKNS0_7MessageEPKNS_8CallInfoE(
+    void *sret, const void *self, const void *msg, const void *call_info) {
     resolve_syms();
     maybe_patch_message(msg);
     if (!g_real_send_block) {
-        capi_msg_ret_t empty;
-        memset(&empty, 0, sizeof(empty));
-        return empty;
+        /* an empty shared_ptr is an empty Message */
+        if (sret) memset(sret, 0, CAPI_MESSAGE_SIZE);
+        return sret;
     }
-    return g_real_send_block(self, msg, call_info);
+    return g_real_send_block(sret, self, msg, call_info);
 }

@@ -627,7 +627,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.3' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.3 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.4' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.4 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -635,7 +635,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.3', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.4', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -845,7 +845,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.3'
+    ok(comp.version === '1.3.4'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -861,7 +861,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.3 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.4 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1206,6 +1206,153 @@ setInterval(() => {
         ok(dTlStale.oemInject.alert === null && dTlOff.oemInject.alert === null,
             'decideSigns clears synthesized traffic_light alert when stale or tlaCountry=off');
         BD._reset();
+
+        // ---- 3g. LD_PRELOAD hook monitor, boot guards & 0xb51d hand-over ----
+        const hkDir = path.join(tmp, 'hook-test');
+        fs.mkdirSync(hkDir);
+        const hkEnv = path.join(hkDir, 'adas.env'), hkMark = path.join(hkDir, 'sli.hook'), hkState = path.join(hkDir, 'adas-guard.state');
+        let hkAlive = true;
+        const mkMon = () => OB.createHookMonitor({
+            envFile: hkEnv, markerFile: hkMark, stateFile: hkState, disabledFile: path.join(hkDir, 'adas-guard.disabled'),
+            alive: () => hkAlive, stableMs: 60000, checkMs: 1000, carryMs: 3500,
+        });
+        fs.writeFileSync(hkState, '1\n');
+        fs.writeFileSync(hkMark, 'pid=4321 n=0\n');
+        const monNoEnv = mkMon();
+        monNoEnv.poll(1000); monNoEnv.poll(70000);
+        ok(monNoEnv.status().loaded === false && monNoEnv.status().confirmed === false && fs.readFileSync(hkState, 'utf8') === '1\n',
+            'hook monitor: a boot without the env file (hook not armed) never confirms the boot guard');
+        fs.writeFileSync(hkEnv, 'LD_PRELOAD=x\n');
+        const mon = mkMon();
+        ok(mon.poll(1000).loaded === true && mon.status().pid === 4321 && mon.status().carrying === false && mon.status().confirmed === false,
+            'hook monitor: env file + marker of a living pid = loaded, not yet confirmed');
+        mon.poll(30000);
+        fs.writeFileSync(hkMark, 'pid=4400 n=0\n');
+        mon.poll(40000);
+        mon.poll(95000);
+        ok(mon.status().confirmed === false && fs.readFileSync(hkState, 'utf8') === '1\n',
+            'hook monitor: a restart of the hooked process (new pid) starts the 60 s over');
+        mon.poll(100500);
+        ok(mon.status().confirmed === true && fs.readFileSync(hkState, 'utf8') === '0\n',
+            'hook monitor: same pid alive for 60 s confirms and resets the guard counter');
+        fs.writeFileSync(hkMark, 'pid=4400 n=7\n');
+        ok(mon.poll(102000).carrying === true && mon.poll(104000).carrying === true && mon.poll(106000).carrying === false,
+            'hook monitor: carrying only while the hook counter keeps moving');
+        hkAlive = false;
+        ok(mon.poll(108000).loaded === false && mon.status().pid === null, 'hook monitor: dead pid = not loaded');
+        hkAlive = true;
+
+        // boot guard scripts: 2 unconfirmed boots, then off for good for this build of the library
+        const cpx = require('child_process');
+        ['adas', 'nav'].forEach((g) => {
+            const gDir = path.join(tmp, 'guard-' + g);
+            fs.mkdirSync(gDir);
+            const gLib = path.join(gDir, 'lib.so'), gEnv = path.join(gDir, 'hook.env');
+            fs.writeFileSync(gLib, 'build-one');
+            const boot = () => {
+                try { fs.unlinkSync(gEnv); } catch (e) {}
+                cpx.spawnSync('/bin/sh', [path.join(__dirname, '../tools/bimmer-drive', g + '-guard.sh')],
+                    { env: { PATH: process.env.PATH, BD_GUARD_LIB: gLib, BD_GUARD_DIR: gDir, BD_GUARD_ENV: gEnv } });
+                return fs.existsSync(gEnv);
+            };
+            const b1 = boot(), envText = b1 ? fs.readFileSync(gEnv, 'utf8') : '';
+            const b2 = boot(), b3 = boot();
+            const offAfter3 = fs.existsSync(path.join(gDir, g + '-guard.disabled'));
+            const b4 = boot(), b5 = boot();
+            fs.writeFileSync(gLib, 'build-two, another checksum');
+            const b6 = boot();
+            fs.writeFileSync(path.join(gDir, g + '-guard.state'), '0\n');
+            const b7 = boot(), b8 = boot(), b9 = boot();
+            fs.unlinkSync(gLib);
+            const b10 = boot();
+            ok(b1 && b2 && !b3 && offAfter3 && !b4 && !b5 && b6 && b7 && b8 && !b9 && !b10
+                && /^LD_PRELOAD=(\/usr\/lib\/libschedconfig\.so\.1:)?\S+lib\.so\n$/.test(envText)
+                && (g === 'adas') === (envText.indexOf('libschedconfig') >= 0),
+                g + '-guard.sh arms 2 unconfirmed boots, then stays off until a new build; a missing library never arms');
+        });
+        ['adas', 'nav'].forEach((g) => {
+            const di = fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive', g + '-dropin.conf'), 'utf8');
+            ok(di.indexOf('ExecStopPost=-+/bin/sh -c \'[ "$SERVICE_RESULT" = success ] || rm -f /run/bimmer-drive-' + g + '.env\'') >= 0,
+                g + '-dropin.conf drops the hook for the rest of the boot when the hooked unit fails');
+        });
+
+        // bridge: BMDRV_ icons only with the icon hook loaded; no setValue while the SLI hook carries; a swallowed clear is retried
+        const fakeMon = (state) => ({ poll: () => state, status: () => state });
+        const iconSt = { requested: true, loaded: false, carrying: false, confirmed: false, disabled: false };
+        const sliSt = { requested: true, loaded: true, carrying: false, confirmed: false, disabled: false };
+        const hSet = [], hPmg = [];
+        let hUp = true, hAvail = null;
+        const hHub = {
+            nativeTick: (fn) => Promise.resolve().then(fn),
+            generateTarget: (k, entry) => Promise.resolve({ name: entry.iface, instances: k === 'oem_pmg' ? { Main_Instance: 128 } : { 1: 1 } }),
+            getBinding: () => ({
+                buildProxy: (cfg) => Promise.resolve({
+                    init: () => Promise.resolve(),
+                    isAvailable: () => true,
+                    subscribeToAvailability: (cb) => { if (cfg.name.indexOf('ADAS') >= 0) hAvail = cb; },
+                    subscribe: () => Promise.resolve(),
+                    getValue: () => Promise.resolve({ guidanceState: 'INACTIVE' }),
+                    setValue: (field, val) => { hSet.push({ field, val }); return hUp ? Promise.resolve() : Promise.reject(new Error('down')); },
+                    callMethod: (m, args) => { hPmg.push({ m, args }); return Promise.resolve(); },
+                }),
+            }),
+        };
+        const hBridge = OB.createOemBridge({
+            someipHub: hHub, run: runDir, sliFile: path.join(runDir, 'sli-hook-test'), iconsDir: path.join(tmp, 'icons-hook-test'),
+            iconHook: fakeMon(iconSt), sliHook: fakeMon(sliSt), log: () => {},
+        });
+        const hWant = (lim, alert) => ({ active: true, sliLimit: lim, alert: alert || null, speedKmh: 50, extNavActive: false });
+        const camAlert = { kind: 'penalty', label: 'Camera', dist: 250, speed: 60 };
+        const tH = Date.now();
+        hBridge.update(hWant(60, camAlert), tH);
+        await sleep(30);
+        hBridge.update(hWant(60, camAlert), tH + 100);
+        await sleep(30);
+        const addStock = hPmg.filter((c) => c.m === 'addEventsOnRoute')[0];
+        ok(hSet.length === 3 && addStock && addStock.args.eors[0].speedCamera.speedCameraInfo.cameraIcon.id.indexOf('BMDRV_') < 0
+            && hBridge.status().customIcons === false && hBridge.status().sliCarried === false,
+            'oem-bridge: icon hook armed but not loaded keeps BMW icon ids; SLI hook idle leaves setValue on');
+        iconSt.loaded = true;
+        hBridge.update(hWant(60, null), tH + 1200);
+        await sleep(30);
+        hBridge.update(hWant(60, Object.assign({}, camAlert, { kind: 'tl_red' })), tH + 2300);
+        await sleep(30);
+        const addCustom = hPmg.filter((c) => c.m === 'addEventsOnRoute')[1];
+        ok(addCustom && addCustom.args.eors[0].speedCamera.speedCameraInfo.cameraIcon.id === 'BMDRV_tl_red' && hBridge.status().customIcons === true,
+            'oem-bridge: BMDRV_ icon ids once navcontroller really has the hook loaded');
+        sliSt.carrying = true;
+        const setBeforeCarry = hSet.length;
+        hBridge.update(hWant(60, null), tH + 3500);
+        hBridge.update(hWant(60, null), tH + 4700);
+        hBridge.update(hWant(60, null), tH + 5900);
+        await sleep(30);
+        ok(hSet.length === setBeforeCarry && hBridge.status().sliCarried === true && hBridge.status().sliLimit === 60
+            && hBridge.status().hooks.sli.loaded === true,
+            'oem-bridge: no setValue on 0xb51d while the hook in HBAdasMgu carries the limit');
+        sliSt.carrying = false;
+        hBridge.update(hWant(60, null), tH + 7000);
+        await sleep(30);
+        ok(hSet.length === setBeforeCarry + 3, 'oem-bridge: setValue takes over again when the hook stops carrying');
+        // the clear cannot go out (ADAS down), then is rejected, then lands: it must be retried until it does
+        hAvail(false);
+        hBridge.update({ active: false, country: null }, tH + 8000);
+        await sleep(30);
+        const setDown = hSet.length;
+        hAvail(true);
+        hUp = false;
+        hBridge.update({ active: false, country: null }, tH + 9000);
+        await sleep(30);
+        const setRejected = hSet.length;
+        hUp = true;
+        hBridge.update({ active: false, country: null }, tH + 10000);
+        await sleep(30);
+        const setLanded = hSet.length;
+        hBridge.update({ active: false, country: null }, tH + 11000);
+        await sleep(30);
+        ok(setDown === setBeforeCarry + 3 && setRejected === setDown + 3 && setLanded === setRejected + 3 && hSet.length === setLanded
+            && hSet[hSet.length - 1].val.limitSpeedNavGraph === 'DATEN_NICHT_VERFUEGBAR',
+            'oem-bridge: a clear of 0xb51d that was skipped or rejected is retried until it lands, then stops');
+        hBridge.stop();
 
         if (availCb) availCb(false);
         bridge.stop();

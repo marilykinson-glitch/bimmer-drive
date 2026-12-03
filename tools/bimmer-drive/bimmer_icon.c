@@ -10,6 +10,10 @@
  * and the crisp PNG bytes from /run/bimmer-drive/icons/<name>.png.
  *
  * Fail-open: any missing file, malformed ID, or unexpected error passes original traffic untouched.
+ *
+ * Liveness: once CommonAPI is really being interposed, /tmp/bimmer-icon.hook is (re)written about
+ * every 2 s with "pid=<pid> n=<icons served>". bimmer-drive only sends BMDRV_ icon ids while that
+ * file names a living process; otherwise it keeps BMW's own icon ids.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -28,6 +32,10 @@ static const char *ICON_PREFIX = "BMDRV_";
 static const size_t ICON_PREFIX_LEN = 6;
 static const char *TRACE_FLAG = "/tmp/bimmer-icon-trace";
 static const char *TRACE_LOG = "/tmp/bimmer-icon-trace.log";
+static const off_t TRACE_MAX_BYTES = 1048576;
+static const char *MARK_FILE = "/tmp/bimmer-icon.hook";
+static const char *MARK_TMP = "/tmp/bimmer-icon.hook.tmp";
+static const long MARK_EVERY_MS = 2000L;
 
 static const uint16_t SVC_NAV_UTILS = 0xfb12;
 static const uint16_t METH_RESOLVE_RESOURCE = 2;
@@ -113,6 +121,28 @@ static long mono_ms(void) {
     return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
+static pthread_mutex_t g_mark_mu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned long g_icons_served;
+
+/* Called from CommonAPI's threads: one writer of the marker at a time, the others skip. */
+static void touch_marker(void) {
+    static long last_ms = -100000;
+    if (pthread_mutex_trylock(&g_mark_mu) != 0) return;
+    long now = mono_ms();
+    if (now - last_ms >= MARK_EVERY_MS) {
+        last_ms = now;
+        int fd = open(MARK_TMP, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            char line[64];
+            int n = snprintf(line, sizeof(line), "pid=%ld n=%lu\n", (long)getpid(), g_icons_served);
+            int good = n > 0 && n < (int)sizeof(line) && write(fd, line, (size_t)n) == (ssize_t)n;
+            close(fd);
+            if (good) (void)rename(MARK_TMP, MARK_FILE);
+        }
+    }
+    pthread_mutex_unlock(&g_mark_mu);
+}
+
 static void write_be32(uint8_t *dst, uint32_t v) {
     dst[0] = (uint8_t)((v >> 24) & 0xff);
     dst[1] = (uint8_t)((v >> 16) & 0xff);
@@ -148,8 +178,12 @@ static void trace_msg(const char *tag, uint16_t cid, uint16_t sid, uint32_t befo
     struct stat st;
     if (stat(TRACE_FLAG, &st) != 0) return;
 
-    int fd = open(TRACE_LOG, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, 0666);
+    int fd = open(TRACE_LOG, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) return;
+    if (fstat(fd, &st) != 0 || st.st_size >= TRACE_MAX_BYTES) {
+        close(fd);
+        return;
+    }
 
     char line[512];
     long now = mono_ms();
@@ -291,6 +325,7 @@ static uint8_t *load_icon_payload(const char *name, uint32_t *out_len) {
 void _ZN9CommonAPI6SomeIP10Connection17handleStubReceiveERKSt10shared_ptrIN7vsomeip7messageEE(
     void *self, const void *vmsg) {
     resolve_syms();
+    touch_marker();
     if (vmsg && g_msg_ctor && g_msg_dtor && g_get_service_id && g_get_method_id &&
         g_get_client_id && g_get_session_id && g_is_request_type && g_get_body_data && g_get_body_length) {
         uint8_t msg[64];
@@ -324,6 +359,7 @@ void _ZN9CommonAPI6SomeIP10Connection17handleStubReceiveERKSt10shared_ptrIN7vsom
 uint8_t _ZNK9CommonAPI6SomeIP10Connection11sendMessageERKNS0_7MessageEPj(
     const void *self, const void *msg, uint32_t *session_id) {
     resolve_syms();
+    touch_marker();
     if (msg && g_get_service_id && g_get_method_id && g_get_client_id && g_get_session_id &&
         g_is_response_type && g_get_body_data && g_get_body_length && g_set_payload_data) {
         if (g_get_service_id(msg) == SVC_NAV_UTILS &&
@@ -341,6 +377,7 @@ uint8_t _ZNK9CommonAPI6SomeIP10Connection11sendMessageERKNS0_7MessageEPj(
                     trace_msg("RSP", cid, sid, blen, body, name, 1, alen);
                     g_set_payload_data((void *)msg, payload, alen);
                     free(payload);
+                    __sync_fetch_and_add(&g_icons_served, 1UL);
                 } else {
                     trace_msg("RSP_MISS", cid, sid, blen, body, name, 0, blen);
                 }

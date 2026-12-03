@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.3';
+const VERSION = '1.3.4';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -1148,8 +1148,6 @@ function run() {
     let sentConfig = null, sentView = null, sentViewAt = 0, sentAr = null, sentArAt = 0, sentAux = null, sentAuxAt = 0, lastSnapReq = '';
     let pictures = null, picturesAt = 0, fps = 0;
     let ctlServer = null, ctlBoundOwner = '';
-    let adasGuardConfirmed = false;
-    let navGuardConfirmed = false;
 
     const mirror = wocMirror.createMirror({
         run: CFG.run, grabber: CFG.grabber, systemctl: CFG.systemctl, wocDir: CFG.wocDir, wayland: CFG.wayland, log,
@@ -1159,7 +1157,7 @@ function run() {
         run: CFG.run, catalog: CFG.catalog, gen: CFG.gen, someip: CFG.someip, log,
         onNav: () => { try { coordinate(Date.now()); } catch (e) {} },
     }) : null;
-    const oem = someipHub ? oemBridge.createOemBridge({ someipHub, run: CFG.run, catalog: CFG.catalog, log }) : null;
+    const oem = someipHub ? oemBridge.createOemBridge({ someipHub, run: CFG.run, state: CFG.state, catalog: CFG.catalog, log }) : null;
 
     function sendSidecam(line) {
         if (!child) return false;
@@ -1312,25 +1310,6 @@ function run() {
         const extNavActive = !!(navInfo && navInfo.last && navInfo.last.active);
         if (oem) oem.update(Object.assign({}, s.oemInject, { extNavActive }), now);
         const oemSt = oem ? oem.status() : null;
-        if (oemSt && oemSt.adasUp && !adasGuardConfirmed) {
-            adasGuardConfirmed = true;
-            try {
-                const gsPath = path.join(CFG.state, 'adas-guard.state');
-                if (fs.existsSync(gsPath) && String(readText(gsPath) || '').trim() !== '0') {
-                    writeAtomic(gsPath, '0\n', 0o644);
-                }
-            } catch (e) {}
-        }
-        if (oemSt && oemSt.pmgUp && !navGuardConfirmed) {
-            navGuardConfirmed = true;
-            try {
-                const ngsPath = path.join(CFG.state, 'nav-guard.state');
-                if (fs.existsSync(ngsPath) && String(readText(ngsPath) || '').trim() !== '0') {
-                    writeAtomic(ngsPath, '0\n', 0o644);
-                }
-            } catch (e) {}
-        }
-
         const shown = [];
         if (s.map.visible || s.panel.visible) shown.push('map');
         if (s.hud.visible) shown.push('hud');
@@ -1343,7 +1322,7 @@ function run() {
             s.panelAlert.kind, s.panelAlert.visible, s.mapAlert.kind, s.mapAlert.visible, s.hudAlert.visible,
             vmhud.bleState, vmhud.bleDetail, vmhud.usbDev,
             vmc.on, vmc.running, vmc.error, navInfo.state, navInfo.last,
-            oemSt ? [oemSt.adasUp, oemSt.sliLimit, oemSt.pmgUp, oemSt.alertKind, oemSt.alertDist, oemSt.adasError, oemSt.pmgError, oemSt.country, oemSt.countryError] : null,
+            oemSt ? [oemSt.adasUp, oemSt.sliLimit, oemSt.pmgUp, oemSt.alertKind, oemSt.alertDist, oemSt.adasError, oemSt.pmgError, oemSt.country, oemSt.countryError, oemSt.sliCarried, oemSt.hooks] : null,
             camState.tl ? [camState.tl.active, camState.tl.color, camState.tl.dist] : null,
         ]);
         if (statusKey !== lastStatusKey || now - lastWriteAt >= 950) {
@@ -1591,6 +1570,7 @@ function deactivate() {
     try { fs.unlinkSync(path.join(CFG.run, 'sli')); } catch (e) {}
     try { fs.unlinkSync('/run/bimmer-drive-adas.env'); } catch (e) {}
     try { fs.unlinkSync('/run/bimmer-drive-nav.env'); } catch (e) {}
+    ['/tmp/bimmer-sli.hook', '/tmp/bimmer-icon.hook'].forEach((f) => { try { fs.unlinkSync(f); } catch (e) {} });
     try {
         const iconsDir = path.join(CFG.run, 'icons');
         if (fs.existsSync(iconsDir)) {
