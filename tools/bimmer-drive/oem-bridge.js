@@ -247,7 +247,7 @@ function buildSpeedCameraEor(uid, alert, speedKmh, opts) {
                 travelTime: Math.max(1, Math.round(distM / mps)),
                 travelTimeDelay: 0,
                 trafficSegmentsInfo: { overview: [], segments: [] },
-                guidingStep: selectGuidingStep(distM),
+                guidingStep: 'GS0',
                 speedLimitAssistInfo: { nil: 'NO_VALUE' },
                 combinedManeuverType: 'SINGLE',
                 maneuverRestriction: 'NONE',
@@ -435,6 +435,7 @@ function createOemBridge(opts) {
     let activeAlertDist = 0;
     let lastAlertAt = 0;
     let ownGuidanceActive = false;
+    let coreIconsReady = false;
 
     function buildProxy(key, customEntry, pickInst) {
         return hub.generateTarget(key, customEntry).then((cfg) => {
@@ -590,6 +591,7 @@ function createOemBridge(opts) {
         };
         step()
             .then(() => hub.nativeTick(() => pmgPx.callMethod('addEventsOnRoute', eor)))
+            .then(() => hub.nativeTick(() => pmgPx.callMethod('updateEventsOnRoute', eor)).catch(() => {}))
             .then(() => {
                 pmgBusy = false;
                 activeUid = uid;
@@ -613,8 +615,10 @@ function createOemBridge(opts) {
         const eor = buildSpeedCameraEor(uid, alert, speedKmh, { customIcons: useCustom });
         hub.nativeTick(() => pmgPx.callMethod('updateEventsOnRoute', eor)).then(() => {
             pmgBusy = false;
+            activeAlertSig = sig;
             activeAlertDist = distM;
             lastAlertAt = now;
+            st.alertKind = alert.kind || 'camera';
             st.alertDist = distM;
             st.alertPushes++;
             st.pmgError = null;
@@ -712,6 +716,12 @@ function createOemBridge(opts) {
             sli: { requested: sliH.requested, loaded: sliH.loaded, confirmed: sliH.confirmed, disabled: sliH.disabled },
             icon: { requested: iconH.requested, loaded: iconH.loaded, confirmed: iconH.confirmed, disabled: iconH.disabled },
         };
+        const iconLoaded = isCustomIconsActive(t);
+        st.customIcons = iconLoaded;
+        if (iconLoaded && !coreIconsReady) {
+            coreIconsReady = true;
+            try { oemIcons.ensureCoreIcons(iconsDir); } catch (e) { coreIconsReady = false; }
+        }
 
         if (!needAdas) {
             syncSliFile(0, 0, 0, null, t);
@@ -775,19 +785,8 @@ function createOemBridge(opts) {
             if (!activeUid) {
                 const uid = String(99000 + (++uidSeq % 900));
                 sendAddAlert(uid, w.alert, w.speedKmh, extBusy, sig, distM, t);
-            } else if (sig !== activeAlertSig) {
-                /* Alert type changed: clear old EOR then add the new one */
-                const oldUid = activeUid;
-                pmgBusy = true;
-                hub.nativeTick(() => pmgPx.callMethod('passEventOnRoute', { eorId: oldUid }))
-                    .catch(() => {})
-                    .then(() => {
-                        pmgBusy = false;
-                        activeUid = null;
-                        const uid = String(99000 + (++uidSeq % 900));
-                        sendAddAlert(uid, w.alert, w.speedKmh, extBusy, sig, distM, t);
-                    });
-            } else if (Math.abs(distM - activeAlertDist) >= 20 && t - lastAlertAt >= ALERT_REFRESH_MS) {
+            } else if (sig !== activeAlertSig || (Math.abs(distM - activeAlertDist) >= 20 && t - lastAlertAt >= ALERT_REFRESH_MS)) {
+                /* Update EOR in-place on color/type or >= 20m distance change so HUD never flickers LoadingIndicator */
                 sendUpdateAlert(activeUid, w.alert, w.speedKmh, extBusy, sig, distM, t);
             }
         } else if (!w.alert && activeUid && !pmgBusy) {

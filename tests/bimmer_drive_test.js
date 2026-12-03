@@ -627,7 +627,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.4' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.4 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.5' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.5 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -635,7 +635,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.4', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.5', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -845,7 +845,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.4'
+    ok(comp.version === '1.3.5'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -861,7 +861,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.4 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.5 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -994,15 +994,15 @@ setInterval(() => {
             'selectGuidingStep maps distance ranges to verified GS31/GS2/GS1 OEM guiding steps');
         ok(eorP.eors[0].speedCamera.uid === '99001'
             && eorP.eors[0].speedCamera.distanceToDestination === 250
-            && eorP.eors[0].speedCamera.guidingStep === 'GS2'
+            && eorP.eors[0].speedCamera.guidingStep === 'GS0'
             && eorP.eors[0].speedCamera.description.elements[0].text === 'Camera phạt nguội 60 km/h'
             && eorP.eors[0].speedCamera.speedLimitAssistInfo.nil === 'NO_VALUE'
             && eorP.eors[0].speedCamera.speedCameraInfo.cameraIcon.valid === true
             && eorP.eors[0].speedCamera.speedCameraInfo.cameraIcon.id === OB.NAV_ICON_IDS.enforce
             && eorP.eors[0].speedCamera.speedCameraInfo.cameraIcon.variant === 'NOT_USED'
-            && eorCustom.eors[0].speedCamera.guidingStep === 'GS31'
+            && eorCustom.eors[0].speedCamera.guidingStep === 'GS0'
             && eorCustom.eors[0].speedCamera.speedCameraInfo.cameraIcon.id === 'BMDRV_tl_red',
-            'buildSpeedCameraEor produces verified ProjectedModeGuiding speedCamera payload with dynamic guidingStep & custom BMDRV_ icon ID');
+            'buildSpeedCameraEor produces verified ProjectedModeGuiding speedCamera payload with GS0 & custom BMDRV_ icon ID');
         ok(OB.makeNavIconId(4, 194).length === 76
             && OB.makeNavIconId(4, 194).indexOf('ABXX') === 0
             && OB.resolveAlertIconId('penalty') === OB.NAV_ICON_IDS.enforce
@@ -1047,8 +1047,17 @@ setInterval(() => {
         await sleep(30);
         ok(setCalls.length === 3 && setCalls[0].val.limitSpeedNavGraph2 === '_60', 'oem-bridge pushes 0xb51d speed limit across all 3 ADAS fields');
         ok(pmgCalls.some((c) => c.m === 'setGuidanceState' && c.args.guidanceState === 'ACTIVE' && c.args.guidingProvider === 'OTHER')
-            && pmgCalls.some((c) => c.m === 'addEventsOnRoute' && c.args.eors[0].speedCamera.distanceToDestination === 250),
-            'oem-bridge activates ProjectedModeGuiding and adds speedCamera EOR when no external nav is guiding');
+            && pmgCalls.some((c) => c.m === 'addEventsOnRoute' && c.args.eors[0].speedCamera.distanceToDestination === 250)
+            && pmgCalls.some((c) => c.m === 'updateEventsOnRoute' && c.args.eors[0].speedCamera.distanceToDestination === 250),
+            'oem-bridge activates ProjectedModeGuiding, adds speedCamera EOR, and commits immediately via updateEventsOnRoute');
+
+        // In-place alert kind switch calls updateEventsOnRoute without passEventOnRoute flicker
+        const passBeforeSwitch = pmgCalls.filter((c) => c.m === 'passEventOnRoute').length;
+        bridge.update({ active: true, sliLimit: 60, sliNext: 80, sliNextDist: 400, alert: { kind: 'tl_green', label: 'Đèn XANH', dist: 245 }, speedKmh: 50, extNavActive: false }, tB + 400);
+        await sleep(30);
+        ok(pmgCalls.filter((c) => c.m === 'passEventOnRoute').length === passBeforeSwitch
+            && pmgCalls.some((c) => c.m === 'updateEventsOnRoute' && c.args.eors[0].speedCamera.description.elements[0].text === 'Đèn XANH'),
+            'oem-bridge updates alert type/color in-place via updateEventsOnRoute without LoadingIndicator flicker');
 
         // Distance update >= 20m after ALERT_REFRESH_MS calls updateEventsOnRoute
         bridge.update({ active: true, sliLimit: 60, sliNext: 80, sliNextDist: 400, alert: { kind: 'penalty', label: 'Camera phạt nguội', dist: 180, speed: 60 }, speedKmh: 50, extNavActive: false }, tB + 1200);
@@ -1173,10 +1182,25 @@ setInterval(() => {
             trafficLightID: 7, trafficLightPositionX: 55, trafficLightColor: 2, trafficLightStatus: 1, trafficLightArrow: 2, qualityRecognitionTrafficLight: 9,
         }, tTl, () => {});
         const dTlOnly = BD.decideSigns(ctrlTl, null, false, tTl);
-        ok(dTlOnly.oemInject.alert && dTlOnly.oemInject.alert.kind === 'tl_yellow'
+        ok(dTlOnly.oemInject.alert && dTlOnly.oemInject.alert.kind === 'tl_green'
             && dTlOnly.oemInject.alert.dist === 55 && dTlOnly.oemInject.alert.label === BD.tlLabel(2)
-            && BD.tlAlertKind(1) === 'tl_red' && BD.tlAlertKind(3) === 'tl_green' && BD.tlAlertKind(4) === 'tl_red_yellow',
-            'decideSigns synthesizes color-specific tl_* alert from fresh KAFAS4 0xd536 detection');
+            && BD.tlAlertKind(0) === 'tl_red' && BD.tlAlertKind(1) === 'tl_yellow'
+            && BD.tlAlertKind(2) === 'tl_green' && BD.tlAlertKind(3) === 'tl_red_yellow',
+            'decideSigns maps KAFAS4 0-based 0xd536 color (0=red,1=yellow,2=green,3=red_yellow)');
+        // Filters out distant (>130m) and low-quality (<8) traffic lights
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 8, trafficLightPositionX: 200, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
+        }, tTl + 100, () => {});
+        const dTlFar = BD.decideSigns(ctrlTl, null, false, tTl + 100);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 9, trafficLightPositionX: 80, trafficLightColor: 0, qualityRecognitionTrafficLight: 6,
+        }, tTl + 200, () => {});
+        const dTlLowQ = BD.decideSigns(ctrlTl, null, false, tTl + 200);
+        ok(dTlFar.oemInject.alert === null && dTlLowQ.oemInject.alert === null,
+            'decideSigns filters out distant (>130m) and low-quality (<8) KAFAS4 traffic lights');
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 7, trafficLightPositionX: 55, trafficLightColor: 0, trafficLightStatus: 1, trafficLightArrow: 2, qualityRecognitionTrafficLight: 9,
+        }, tTl + 300, () => {});
         // oem-icons PNG generation & atomic 0644 icon materialization
         const OI = require('../tools/bimmer-drive/oem-icons');
         const pngDir = path.join(tmp, 'icons-test');
@@ -1315,6 +1339,8 @@ setInterval(() => {
         iconSt.loaded = true;
         hBridge.update(hWant(60, null), tH + 1200);
         await sleep(30);
+        ok(hBridge.status().customIcons === true && fs.existsSync(path.join(tmp, 'icons-hook-test', 'penalty.png')),
+            'oem-bridge: customIcons syncs and pre-materializes core PNGs immediately when icon hook is loaded');
         hBridge.update(hWant(60, Object.assign({}, camAlert, { kind: 'tl_red' })), tH + 2300);
         await sleep(30);
         const addCustom = hPmg.filter((c) => c.m === 'addEventsOnRoute')[1];

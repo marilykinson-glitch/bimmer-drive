@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.4';
+const VERSION = '1.3.5';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -985,19 +985,19 @@ function ownSpeed(now) {
 
 function tlLabel(color) {
     const c = Number(color);
-    if (c === 1) return 'Đèn ĐỎ';
-    if (c === 2) return 'Đèn VÀNG';
-    if (c === 3) return 'Đèn XANH';
-    if (c === 4) return 'Đèn ĐỎ-VÀNG';
+    if (c === 0) return 'Đèn ĐỎ';
+    if (c === 1) return 'Đèn VÀNG';
+    if (c === 2) return 'Đèn XANH';
+    if (c === 3) return 'Đèn ĐỎ-VÀNG';
     return 'Đèn giao thông';
 }
 
 function tlAlertKind(color) {
     const c = Number(color);
-    if (c === 1) return 'tl_red';
-    if (c === 2) return 'tl_yellow';
-    if (c === 3) return 'tl_green';
-    if (c === 4) return 'tl_red_yellow';
+    if (c === 0) return 'tl_red';
+    if (c === 1) return 'tl_yellow';
+    if (c === 2) return 'tl_green';
+    if (c === 3) return 'tl_red_yellow';
     return 'traffic_light';
 }
 
@@ -1077,7 +1077,10 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
     const vmSliLimit = (isOemNative && d.on && !placing && source === 'vmhud' && vmhudLimit) ? vmhudLimit : null;
     const tlFresh = (isOemNative && d.on && !placing && d.tlaCountry !== 'off'
         && camState.tl && camState.tl.active && camState.tl.at
-        && now >= camState.tl.at - 2000 && (now - camState.tl.at) < 2500) ? camState.tl : null;
+        && now >= camState.tl.at - 2000 && (now - camState.tl.at) < 2500
+        && Number(camState.tl.dist) > 0 && Number(camState.tl.dist) <= 130
+        && Number(camState.tl.quality) >= 8
+        && Number(camState.tl.color) >= 0 && Number(camState.tl.color) <= 3) ? camState.tl : null;
     const oemInject = {
         active: isOemNative && d.on,
         sliLimit: vmSliLimit,
