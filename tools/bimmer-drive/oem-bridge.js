@@ -225,10 +225,27 @@ function selectGuidingStep(distM) {
     return 'GS1';
 }
 
+function roundEorDistance(distM) {
+    const d = Math.max(10, Math.min(30000, Math.round(Number(distM) || 300)));
+    if (d < 1000) return Math.max(10, Math.round(d / 10) * 10);
+    return Math.min(30000, Math.round(d / 50) * 50);
+}
+
 function buildSpeedCameraEor(uid, alert, speedKmh, opts) {
     const distM = Math.max(10, Math.min(30000, Math.round(Number(alert && alert.dist) || 300)));
+    const shownDistM = roundEorDistance(distM);
     const baseText = (alert && alert.label) ? String(alert.label) : 'Camera phía trước';
-    const text = baseText + (alert && alert.speed ? ' ' + alert.speed + ' km/h' : '');
+    let text = baseText;
+    if (alert && alert.speed) {
+        const spd = String(alert.speed).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp('(?:^|\\s)' + spd + '\\s*km/h$', 'i').test(baseText)) {
+            text = baseText;
+        } else if (new RegExp('(?:^|\\s)' + spd + '$', 'i').test(baseText)) {
+            text = baseText + ' km/h';
+        } else {
+            text = baseText + ' ' + alert.speed + ' km/h';
+        }
+    }
     const mps = Math.max(5, Number.isFinite(Number(speedKmh)) && Number(speedKmh) > 0 ? Number(speedKmh) / 3.6 : 50 / 3.6);
     const idStr = String(uid);
     const useCustom = !!(opts && opts.customIcons);
@@ -243,7 +260,7 @@ function buildSpeedCameraEor(uid, alert, speedKmh, opts) {
                 distanceToDestination: distM,
                 unreliable: false,
                 sourceId: { simpleId: { id: idStr } },
-                formattedDistance: { distance: String(distM), unit: 'METER', rawDistance: distM },
+                formattedDistance: { distance: String(shownDistM), unit: 'METER', rawDistance: distM },
                 description: { elements: [{ text: text }] },
                 travelTime: Math.max(1, Math.round(distM / mps)),
                 travelTimeDelay: 0,
@@ -456,6 +473,7 @@ function createOemBridge(opts) {
     let activeUid = null;
     let activeAlertSig = '';
     let activeAlertDist = 0;
+    let activeAlertShownDist = 0;
     let lastAlertAt = 0;
     let ownGuidanceActive = false;
     let coreIconsReady = false;
@@ -622,6 +640,7 @@ function createOemBridge(opts) {
                 activeUid = uid;
                 activeAlertSig = sig;
                 activeAlertDist = distM;
+                activeAlertShownDist = roundEorDistance(distM);
                 lastAlertAt = now;
                 st.alertKind = alert.kind || 'camera';
                 st.alertDist = distM;
@@ -642,6 +661,7 @@ function createOemBridge(opts) {
             pmgBusy = false;
             activeAlertSig = sig;
             activeAlertDist = distM;
+            activeAlertShownDist = roundEorDistance(distM);
             lastAlertAt = now;
             st.alertKind = alert.kind || 'camera';
             st.alertDist = distM;
@@ -684,6 +704,7 @@ function createOemBridge(opts) {
                 activeUid = null;
                 activeAlertSig = '';
                 activeAlertDist = 0;
+                activeAlertShownDist = 0;
                 st.alertKind = null;
                 st.alertDist = null;
             });
@@ -806,12 +827,13 @@ function createOemBridge(opts) {
         const extBusy = !!(w.extNavActive || st.extGuiding);
         if (w.alert && pmgPx && st.pmgUp && !pmgBusy) {
             const distM = Math.max(10, Math.min(30000, Math.round(Number(w.alert.dist) || 300)));
+            const shownDistM = roundEorDistance(distM);
             const sig = String(w.alert.kind || 'camera') + '|' + String(w.alert.speed || 0) + '|' + String(w.alert.label || '');
             if (!activeUid) {
                 const uid = String(99000 + (++uidSeq % 900));
                 sendAddAlert(uid, w.alert, w.speedKmh, extBusy, sig, distM, t);
-            } else if (sig !== activeAlertSig || (Math.abs(distM - activeAlertDist) >= 10 && t - lastAlertAt >= ALERT_REFRESH_MS)) {
-                /* Update EOR in-place on color/type or >= 10m distance change so HUD never flickers LoadingIndicator */
+            } else if (sig !== activeAlertSig || (shownDistM !== activeAlertShownDist && t - lastAlertAt >= ALERT_REFRESH_MS)) {
+                /* Update EOR in-place on color/type or quantized distance change so HUD never flickers LoadingIndicator */
                 sendUpdateAlert(activeUid, w.alert, w.speedKmh, extBusy, sig, distM, t);
             }
         } else if (!w.alert && activeUid && !pmgBusy) {
@@ -863,6 +885,7 @@ module.exports = {
     encodeProfileEnum,
     buildAdasPayloads,
     selectGuidingStep,
+    roundEorDistance,
     buildSpeedCameraEor,
     enumKeyByValue,
     resolveSysInfoEnums,

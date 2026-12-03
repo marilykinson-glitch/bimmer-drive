@@ -627,7 +627,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.6' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.6 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.7' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.7 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -635,7 +635,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.6', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.7', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -845,7 +845,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.6'
+    ok(comp.version === '1.3.7'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -861,7 +861,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.6 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.7 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -988,8 +988,12 @@ setInterval(() => {
             && adasP.speedLimitProfileNavGraph2.limitSpeed2NavGraph2 === '_80'
             && adasP.navGraph.limitSpeedNavGraph === '_60',
             'buildAdasPayloads builds valid structs for all 3 0xb51d ADAS fields');
+        ok(OB.roundEorDistance(83) === 80 && OB.roundEorDistance(147) === 150
+            && OB.roundEorDistance(250) === 250 && OB.roundEorDistance(1030) === 1050,
+            'roundEorDistance rounds EOR formattedDistance to clean 10m (<1km) and 50m (>=1km) OEM steps');
         const eorP = OB.buildSpeedCameraEor(99001, { kind: 'penalty', label: 'Camera phạt nguội', dist: 250, speed: 60 }, 50);
         const eorCustom = OB.buildSpeedCameraEor(99002, { kind: 'tl_red', label: 'Đèn ĐỎ', dist: 80 }, 50, { customIcons: true });
+        const eorSpeedNoDup = OB.buildSpeedCameraEor(99003, { kind: 'speed', label: 'Camera tốc độ 60', dist: 83, speed: 60 }, 50, { customIcons: true });
         ok(OB.selectGuidingStep(80) === 'GS31' && OB.selectGuidingStep(250) === 'GS2' && OB.selectGuidingStep(600) === 'GS1',
             'selectGuidingStep maps distance ranges to verified GS31/GS2/GS1 OEM guiding steps');
         ok(eorP.eors[0].speedCamera.uid === '99001'
@@ -1001,8 +1005,12 @@ setInterval(() => {
             && eorP.eors[0].speedCamera.speedCameraInfo.cameraIcon.id === OB.NAV_ICON_IDS.enforce
             && eorP.eors[0].speedCamera.speedCameraInfo.cameraIcon.variant === 'NOT_USED'
             && eorCustom.eors[0].speedCamera.guidingStep === 'GS0'
-            && eorCustom.eors[0].speedCamera.speedCameraInfo.cameraIcon.id === 'BMDRV_tl_red',
-            'buildSpeedCameraEor produces verified ProjectedModeGuiding speedCamera payload with GS0 & custom BMDRV_ icon ID');
+            && eorCustom.eors[0].speedCamera.speedCameraInfo.cameraIcon.id === 'BMDRV_tl_red'
+            && eorSpeedNoDup.eors[0].speedCamera.description.elements[0].text === 'Camera tốc độ 60 km/h'
+            && eorSpeedNoDup.eors[0].speedCamera.formattedDistance.distance === '80'
+            && eorSpeedNoDup.eors[0].speedCamera.formattedDistance.rawDistance === 83
+            && eorSpeedNoDup.eors[0].speedCamera.distanceToDestination === 83,
+            'buildSpeedCameraEor produces verified ProjectedModeGuiding speedCamera payload without duplicate speed text');
         ok(OB.makeNavIconId(4, 194).length === 76
             && OB.makeNavIconId(4, 194).indexOf('ABXX') === 0
             && OB.resolveAlertIconId('penalty') === OB.NAV_ICON_IDS.enforce
@@ -1203,20 +1211,35 @@ setInterval(() => {
         }, tTl + 300, () => {});
         // oem-icons PNG generation & atomic 0644 icon materialization
         const OI = require('../tools/bimmer-drive/oem-icons');
+        const zlib = require('zlib');
         const pngDir = path.join(tmp, 'icons-test');
         const pngPenalty = OI.buildIconPng('penalty');
+        const pngSpeed = OI.buildIconPng('speed');
         const pngTlRed = OI.buildIconPng('tl_red');
         const pngTlGreen = OI.buildIconPng('tl_green');
+        const pngDims = (buf) => ({ w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) });
+        const dbRaw = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/alert-icons.json'), 'utf8'));
+        const penRgba95 = OI.resamplePremulBox(zlib.inflateSync(Buffer.from(dbRaw.icons.penalty, 'base64')), dbRaw.w, dbRaw.h, OI.ICON_SIZE, OI.SIGN_CONTENT_SIZE);
+        const tlRedRgba95 = OI.drawTrafficLightIcon('tl_red', OI.ICON_SIZE);
+        const alphaAt = (rgba, x, y) => rgba[(y * OI.ICON_SIZE + x) * 4 + 3];
         OI.ensureCoreIcons(pngDir);
         const writtenPen = path.join(pngDir, 'penalty.png');
         const writtenTlY = path.join(pngDir, 'tl_yellow.png');
-        ok(pngPenalty.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+        const writtenResIn = path.join(pngDir, 'res_in.png');
+        ok(OI.ICON_SIZE === 95 && OI.SIGN_CONTENT_SIZE === 79
+            && pngDims(pngPenalty).w === 95 && pngDims(pngPenalty).h === 95
+            && pngDims(pngSpeed).w === 95 && pngDims(pngSpeed).h === 95
+            && pngDims(pngTlRed).w === 95 && pngDims(pngTlRed).h === 95
+            && pngDims(pngTlGreen).w === 95 && pngDims(pngTlGreen).h === 95
+            && alphaAt(penRgba95, 0, 0) === 0 && alphaAt(penRgba95, 47, 0) === 0 && alphaAt(penRgba95, 47, 94) === 0 && alphaAt(penRgba95, 47, 47) > 200
+            && alphaAt(tlRedRgba95, 0, 0) === 0 && alphaAt(tlRedRgba95, 47, 0) === 0 && alphaAt(tlRedRgba95, 47, 94) === 0 && alphaAt(tlRedRgba95, 47, 47) > 200
+            && pngPenalty.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
             && pngTlRed.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
             && !pngTlRed.equals(pngTlGreen)
-            && fs.existsSync(writtenPen) && fs.existsSync(writtenTlY)
+            && fs.existsSync(writtenPen) && fs.existsSync(writtenTlY) && fs.existsSync(writtenResIn)
             && (fs.statSync(pngDir).mode & 0o777) === 0o755
             && (fs.statSync(writtenPen).mode & 0o777) === 0o644,
-            'oem-icons encodes crisp 120x120 VietMap Live & Traffic-Light PNGs with 0755 dir / 0644 file permissions');
+            'oem-icons encodes crisp 95x95 OEM-padded VietMap Live & Traffic-Light PNGs with 0755 dir / 0644 file permissions');
         // VietMap camera alert takes priority over KAFAS4 traffic light
         BD.vmhud.alert = { type: 1, dist: 190, speed: 60 };
         const dTlYield = BD.decideSigns(ctrlTl, null, false, tTl);

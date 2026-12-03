@@ -1,11 +1,11 @@
 'use strict';
 /**
- * oem-icons.js - Crisp 120x120 RGBA PNG Icon Generator for OEM HUD & Cluster.
+ * oem-icons.js - Crisp 95x95 OEM-Matched RGBA PNG Icon Generator for HUD & Cluster.
  *
- * Materializes all 35 VietMap Live alert icons (from alert-icons.json) and crisp
- * BMW-style Red / Yellow / Green traffic light icons into /run/bimmer-drive/icons/
- * (dir 0755, files 0644) for NavController (`libbimmer-icon.so`) to serve via
- * NavigationUtils::resolveResource (`BMDRV_<name>`).
+ * Materializes all 35 VietMap Live alert icons (from alert-icons.json, resampled to 79x79
+ * centered inside 95x95 with 8px transparent BMW OEM breathing margins) and crisp BMW-style
+ * Red / Yellow / Green traffic light icons into /run/bimmer-drive/icons/ (dir 0755, files 0644)
+ * for NavController (`libbimmer-icon.so`) to serve via NavigationUtils::resolveResource (`BMDRV_<name>`).
  *
  * Node 8.16 (ES2017) compatible, zero external dependencies.
  */
@@ -13,13 +13,19 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const ICON_SIZE = 120;
+const ICON_SIZE = 95;
+const SIGN_CONTENT_SIZE = 79;
+const SIGN_PAD = 8;
 const CORE_ICONS = [
     'penalty',
     'speed',
     'traffic',
     'checkpoint',
     'ai',
+    'res_in',
+    'res_out',
+    'toll',
+    'toll_etc',
     'tl_red',
     'tl_yellow',
     'tl_green',
@@ -170,19 +176,19 @@ function drawTrafficLightIcon(kind, size) {
     const greenLit = k === 'tl_green';
 
     const lamps = [
-        { cy: 28 * scale, lit: redLit, rgb: [255, 36, 36], dim: [51, 32, 36] },
-        { cy: 60 * scale, lit: yellowLit, rgb: [255, 196, 0], dim: [51, 46, 28] },
-        { cy: 92 * scale, lit: greenLit, rgb: [18, 232, 90], dim: [28, 51, 36] },
+        { cy: 26.5 * scale, lit: redLit, rgb: [255, 42, 42], dim: [66, 36, 40] },
+        { cy: 47.5 * scale, lit: yellowLit, rgb: [255, 198, 16], dim: [66, 58, 32] },
+        { cy: 68.5 * scale, lit: greenLit, rgb: [24, 232, 92], dim: [32, 66, 44] },
     ];
 
-    const cx = 60 * scale;
-    const cy = 60 * scale;
-    const hx = 29 * scale;
-    const hy = 55 * scale;
-    const rad = 22 * scale;
-    const borderW = 3 * scale;
-    const lampR = 13 * scale;
-    const glowR = 19 * scale;
+    const cx = 47.5 * scale;
+    const cy = 47.5 * scale;
+    const hx = 18.5 * scale;
+    const hy = 37.5 * scale;
+    const rad = 13.5 * scale;
+    const borderW = 2.2 * scale;
+    const lampR = 8.0 * scale;
+    const glowR = 12.8 * scale;
 
     for (let py = 0; py < S; py++) {
         const y = py + 0.5;
@@ -196,11 +202,11 @@ function drawTrafficLightIcon(kind, size) {
             if (covOuter > 0) {
                 const covInner = clamp01(0.5 - (dBox + borderW));
                 if (covInner > 0) {
-                    blendPixel(buf, idx, 26, 30, 36, (245 / 255) * covInner);
+                    blendPixel(buf, idx, 24, 28, 34, (245 / 255) * covInner);
                 }
                 const borderCov = covOuter - covInner;
                 if (borderCov > 0) {
-                    blendPixel(buf, idx, 220, 226, 234, borderCov);
+                    blendPixel(buf, idx, 212, 218, 226, borderCov);
                 }
             }
 
@@ -220,8 +226,8 @@ function drawTrafficLightIcon(kind, size) {
                 if (covLamp > 0) {
                     if (lamp.lit) {
                         /* Gentle top-left specular highlight */
-                        const hxOff = x - (cx - 4 * scale);
-                        const hyOff = y - (lamp.cy - 4 * scale);
+                        const hxOff = x - (cx - 2.5 * scale);
+                        const hyOff = y - (lamp.cy - 2.5 * scale);
                         const hDist = Math.sqrt(hxOff * hxOff + hyOff * hyOff);
                         const hi = clamp01(1 - hDist / (lampR * 0.85)) * 0.35;
                         const rr = Math.round(lamp.rgb[0] + (255 - lamp.rgb[0]) * hi);
@@ -236,6 +242,74 @@ function drawTrafficLightIcon(kind, size) {
         }
     }
     return buf;
+}
+
+/**
+ * Continuous box-area coverage resampler in premultiplied RGBA.
+ * Places the resampled contentSize x contentSize sign centered at (pad, pad)
+ * inside a transparent dstSize x dstSize RGBA canvas (zero halo, crisp edges).
+ */
+function resamplePremulBox(srcRgba, srcW, srcH, dstSize, contentSize) {
+    const D = Number(dstSize) || ICON_SIZE;
+    const C = Number(contentSize) || SIGN_CONTENT_SIZE;
+    const sw = Number(srcW) || 1;
+    const sh = Number(srcH) || 1;
+    const pad = Math.floor((D - C) / 2);
+    const out = Buffer.alloc(D * D * 4);
+
+    for (let dy = 0; dy < C; dy++) {
+        const sy0 = (dy * sh) / C;
+        const sy1 = ((dy + 1) * sh) / C;
+        const iy0 = Math.max(0, Math.floor(sy0));
+        const iy1 = Math.min(sh - 1, Math.floor(sy1 - 1e-9));
+        const outY = pad + dy;
+        if (outY < 0 || outY >= D) continue;
+
+        for (let dx = 0; dx < C; dx++) {
+            const sx0 = (dx * sw) / C;
+            const sx1 = ((dx + 1) * sw) / C;
+            const ix0 = Math.max(0, Math.floor(sx0));
+            const ix1 = Math.min(sw - 1, Math.floor(sx1 - 1e-9));
+            const outX = pad + dx;
+            if (outX < 0 || outX >= D) continue;
+
+            let totArea = 0;
+            let sr = 0;
+            let sg = 0;
+            let sb = 0;
+            let sAlpha = 0;
+
+            for (let iy = iy0; iy <= iy1; iy++) {
+                const wy = Math.min(sy1, iy + 1) - Math.max(sy0, iy);
+                if (wy <= 0) continue;
+                for (let ix = ix0; ix <= ix1; ix++) {
+                    const wx = Math.min(sx1, ix + 1) - Math.max(sx0, ix);
+                    if (wx <= 0) continue;
+                    const area = wx * wy;
+                    totArea += area;
+                    const sIdx = (iy * sw + ix) * 4;
+                    const sa = srcRgba[sIdx + 3] / 255;
+                    if (sa > 0) {
+                        const wA = sa * area;
+                        sr += srcRgba[sIdx] * wA;
+                        sg += srcRgba[sIdx + 1] * wA;
+                        sb += srcRgba[sIdx + 2] * wA;
+                        sAlpha += wA;
+                    }
+                }
+            }
+
+            if (totArea > 0 && sAlpha > 0) {
+                const outA = sAlpha / totArea;
+                const dIdx = (outY * D + outX) * 4;
+                out[dIdx] = Math.min(255, Math.round(sr / sAlpha));
+                out[dIdx + 1] = Math.min(255, Math.round(sg / sAlpha));
+                out[dIdx + 2] = Math.min(255, Math.round(sb / sAlpha));
+                out[dIdx + 3] = Math.min(255, Math.round(outA * 255));
+            }
+        }
+    }
+    return out;
 }
 
 function canonicalIconName(kind, jsonPath) {
@@ -263,7 +337,8 @@ function buildIconPng(kind, jsonPath) {
     if (rgba.length !== expected) {
         throw new Error('alert-icons.json: icon ' + name + ' has wrong size');
     }
-    return encodePngRgba(rgba, db.w, db.h);
+    const scaled = resamplePremulBox(rgba, db.w, db.h, ICON_SIZE, SIGN_CONTENT_SIZE);
+    return encodePngRgba(scaled, ICON_SIZE, ICON_SIZE);
 }
 
 function ensureDir0755(dir) {
@@ -307,10 +382,13 @@ function ensureCoreIcons(dir, jsonPath) {
 
 module.exports = {
     ICON_SIZE,
+    SIGN_CONTENT_SIZE,
+    SIGN_PAD,
     CORE_ICONS,
     TL_KINDS,
     encodePngRgba,
     drawTrafficLightIcon,
+    resamplePremulBox,
     canonicalIconName,
     buildIconPng,
     ensureIconFile,
