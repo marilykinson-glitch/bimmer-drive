@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.5';
+const VERSION = '1.3.6';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -1075,12 +1075,16 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
     }, g.hudAlert);
 
     const vmSliLimit = (isOemNative && d.on && !placing && source === 'vmhud' && vmhudLimit) ? vmhudLimit : null;
+    const tlRaw = camState.tl;
+    const tlGood = (tlRaw && tlRaw.good) ? tlRaw.good : null;
     const tlFresh = (isOemNative && d.on && !placing && d.tlaCountry !== 'off'
-        && camState.tl && camState.tl.active && camState.tl.at
-        && now >= camState.tl.at - 2000 && (now - camState.tl.at) < 2500
-        && Number(camState.tl.dist) > 0 && Number(camState.tl.dist) <= 130
-        && Number(camState.tl.quality) >= 8
-        && Number(camState.tl.color) >= 0 && Number(camState.tl.color) <= 3) ? camState.tl : null;
+        && tlRaw && tlRaw.active && tlRaw.at
+        && now >= tlRaw.at - 2000 && (now - tlRaw.at) < 2500
+        && tlGood && tlGood.at
+        && now >= tlGood.at - 2000 && (now - tlGood.at) < 3500
+        && Number(tlGood.dist) > 0 && Number(tlGood.dist) <= 130
+        && Number(tlGood.quality) >= 8
+        && Number(tlGood.color) >= 0 && Number(tlGood.color) <= 3) ? tlGood : null;
     const oemInject = {
         active: isOemNative && d.on,
         sliLimit: vmSliLimit,
@@ -1571,9 +1575,6 @@ function deactivate() {
     const mirror = wocMirror.createMirror({ run: CFG.run, systemctl: CFG.systemctl, wocDir: CFG.wocDir });
     const hadWoc = mirror.deactivate();
     try { fs.unlinkSync(path.join(CFG.run, 'sli')); } catch (e) {}
-    try { fs.unlinkSync('/run/bimmer-drive-adas.env'); } catch (e) {}
-    try { fs.unlinkSync('/run/bimmer-drive-nav.env'); } catch (e) {}
-    ['/tmp/bimmer-sli.hook', '/tmp/bimmer-icon.hook'].forEach((f) => { try { fs.unlinkSync(f); } catch (e) {} });
     try {
         const iconsDir = path.join(CFG.run, 'icons');
         if (fs.existsSync(iconsDir)) {
@@ -1610,7 +1611,7 @@ module.exports = {
         liveControl = null; liveControlDir = null; labelSeq = null;
         renderer.targetSizes = {};
         if (camState.tl) {
-            Object.assign(camState.tl, { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, at: 0, events: 0, error: null });
+            Object.assign(camState.tl, { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, at: 0, events: 0, error: null });
         }
         Object.assign(vmhud, {
             transport: null, connected: false, model: null, at: 0,

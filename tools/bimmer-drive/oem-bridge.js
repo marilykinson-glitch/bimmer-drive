@@ -25,6 +25,7 @@ const CLEAR_RETRY_MS = 300;
 const HOOK_CHECK_MS = 1000;
 const HOOK_STABLE_MS = 60000;
 const HOOK_CARRY_MS = 5000;
+const ADD_UPDATE_DELAY_MS = 150;
 
 const COUNTRY_CODES = {
     de: 0x4445,
@@ -285,20 +286,32 @@ function pidAlive(pid) {
     try { return fs.existsSync('/proc/' + pid); } catch (e) { return false; }
 }
 
+function pidHasLib(pid, libName) {
+    if (!libName) return false;
+    try {
+        return fs.readFileSync('/proc/' + pid + '/maps', 'utf8').indexOf(libName) >= 0;
+    } catch (e) {
+        return false;
+    }
+}
+
 /**
  * Watches one LD_PRELOAD hook (libbimmer-sli.so in HBAdasMgu, libbimmer-icon.so in navcontroller).
  *
  *   requested  the boot guard armed it this boot (its env file is there)
- *   loaded     the hook itself says so: its marker file names a process that is alive
+ *   loaded     the hook itself says so: its marker file names a living process (and if env file
+ *              is missing, e.g. across an in-place upgrade, `/proc/<pid>/maps` still has `libName`)
  *   carrying   the hook's counter moved within the last few seconds (it is patching messages)
- *   confirmed  that same process kept the hook loaded for stableMs: only then is the boot guard's
- *              counter reset. Seeing the service the hooked process talks to proves nothing about
- *              the hooked process, and a boot that ran without the hook must never confirm it.
+ *   confirmed  that same process kept the hook loaded for stableMs while requested: only then is
+ *              the boot guard's counter reset. Seeing the service the hooked process talks to proves
+ *              nothing about the hooked process, and a boot that ran without the hook must never confirm it.
  *   disabled   the boot guard switched this build of the hook off
  */
 function createHookMonitor(opts) {
     const o = opts || {};
     const alive = o.alive || pidAlive;
+    const libName = o.libName || null;
+    const hasLib = o.hasLib || pidHasLib;
     const stableMs = o.stableMs !== undefined ? o.stableMs : HOOK_STABLE_MS;
     const checkMs = o.checkMs !== undefined ? o.checkMs : HOOK_CHECK_MS;
     const carryMs = o.carryMs !== undefined ? o.carryMs : HOOK_CARRY_MS;
@@ -323,9 +336,15 @@ function createHookMonitor(opts) {
         try {
             st.requested = !!o.envFile && fs.existsSync(o.envFile);
             st.disabled = !!o.disabledFile && fs.existsSync(o.disabledFile);
-            if (st.requested && o.markerFile) {
+            if (o.markerFile && (st.requested || libName)) {
                 const m = /^pid=(\d+) n=(\d+)/.exec(fs.readFileSync(o.markerFile, 'utf8'));
-                if (m && Number(m[1]) > 1 && alive(Number(m[1]))) { pid = Number(m[1]); count = Number(m[2]); }
+                if (m && Number(m[1]) > 1) {
+                    const p = Number(m[1]);
+                    if (st.requested ? alive(p) : hasLib(p, libName)) {
+                        pid = p;
+                        count = Number(m[2]);
+                    }
+                }
             }
         } catch (e) { pid = null; count = null; }
 
@@ -338,7 +357,7 @@ function createHookMonitor(opts) {
             countAt = null;
         } else {
             if (count !== st.count) countAt = t;
-            if (!st.confirmed && t - sinceAt >= stableMs) confirm();
+            if (st.requested && !st.confirmed && t - sinceAt >= stableMs) confirm();
         }
         st.pid = pid;
         st.count = count;
@@ -357,17 +376,21 @@ function createOemBridge(opts) {
     const sliFile = o.sliFile || path.join(o.run || '/run/bimmer-drive', 'sli');
     const iconsDir = o.iconsDir || path.join(o.run || '/run/bimmer-drive', 'icons');
     const stateDir = o.state || '/var/opt/bimmer-drive';
+    const addUpdateDelayMs = o.addUpdateDelayMs !== undefined
+        ? Math.max(0, Number(o.addUpdateDelayMs) || 0) : ADD_UPDATE_DELAY_MS;
     const iconHook = o.iconHook || createHookMonitor({
         envFile: o.navEnvFile || '/run/bimmer-drive-nav.env',
         markerFile: o.iconMarker || '/tmp/bimmer-icon.hook',
         stateFile: path.join(stateDir, 'nav-guard.state'),
         disabledFile: path.join(stateDir, 'nav-guard.disabled'),
+        libName: o.iconLibName !== undefined ? o.iconLibName : 'libbimmer-icon.so',
     });
     const sliHook = o.sliHook || createHookMonitor({
         envFile: o.adasEnvFile || '/run/bimmer-drive-adas.env',
         markerFile: o.sliMarker || '/tmp/bimmer-sli.hook',
         stateFile: path.join(stateDir, 'adas-guard.state'),
         disabledFile: path.join(stateDir, 'adas-guard.disabled'),
+        libName: o.sliLibName !== undefined ? o.sliLibName : 'libbimmer-sli.so',
     });
     /* BMDRV_ icon ids only while navcontroller really has the hook loaded: with the env file alone
        (library refused by the loader, navcontroller restarted stock) the alert would have no icon. */
@@ -589,9 +612,11 @@ function createOemBridge(opts) {
             }
             return Promise.resolve();
         };
+        const settle = () => (addUpdateDelayMs > 0 ? new Promise((r) => setTimeout(r, addUpdateDelayMs)) : Promise.resolve());
         step()
             .then(() => hub.nativeTick(() => pmgPx.callMethod('addEventsOnRoute', eor)))
-            .then(() => hub.nativeTick(() => pmgPx.callMethod('updateEventsOnRoute', eor)).catch(() => {}))
+            .then(settle)
+            .then(() => (stopped ? null : hub.nativeTick(() => pmgPx.callMethod('updateEventsOnRoute', eor)).catch(() => {})))
             .then(() => {
                 pmgBusy = false;
                 activeUid = uid;
@@ -785,8 +810,8 @@ function createOemBridge(opts) {
             if (!activeUid) {
                 const uid = String(99000 + (++uidSeq % 900));
                 sendAddAlert(uid, w.alert, w.speedKmh, extBusy, sig, distM, t);
-            } else if (sig !== activeAlertSig || (Math.abs(distM - activeAlertDist) >= 20 && t - lastAlertAt >= ALERT_REFRESH_MS)) {
-                /* Update EOR in-place on color/type or >= 20m distance change so HUD never flickers LoadingIndicator */
+            } else if (sig !== activeAlertSig || (Math.abs(distM - activeAlertDist) >= 10 && t - lastAlertAt >= ALERT_REFRESH_MS)) {
+                /* Update EOR in-place on color/type or >= 10m distance change so HUD never flickers LoadingIndicator */
                 sendUpdateAlert(activeUid, w.alert, w.speedKmh, extBusy, sig, distM, t);
             }
         } else if (!w.alert && activeUid && !pmgBusy) {
@@ -833,6 +858,7 @@ function createOemBridge(opts) {
 module.exports = {
     createOemBridge,
     createHookMonitor,
+    pidHasLib,
     encodeLimitEnum,
     encodeProfileEnum,
     buildAdasPayloads,
@@ -848,4 +874,5 @@ module.exports = {
     SLI_REFRESH_MS,
     ALERT_REFRESH_MS,
     COUNTRY_REFRESH_MS,
+    ADD_UPDATE_DELAY_MS,
 };

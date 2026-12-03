@@ -125,14 +125,14 @@ function createState(opts) {
         speed: null, speedAt: 0, stillAt: 0, up: { camera: null, speed: null, map: null, tl: null }, error: null, ready: false,
         odo: 0,
         map: { cls: null, limit: 0, low: 0, unit: null, match: null, next: null, nextLimit: 0, raw: null, at: 0, odo: 0, events: 0, quick: 0, periodic: false, error: null, ready: false },
-        tl: { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, at: 0, events: 0, error: null },
+        tl: { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, at: 0, events: 0, error: null },
     };
 }
 
 function onTrafficLight(st, v, now, log) {
     if (!v || typeof v !== 'object') return;
     if (!st.tl) {
-        st.tl = { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, at: 0, events: 0, error: null };
+        st.tl = { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, at: 0, events: 0, error: null };
     }
     const tl = st.tl;
     tl.events++;
@@ -156,9 +156,17 @@ function onTrafficLight(st, v, now, log) {
         tl.arrow = Number.isFinite(arrow) ? arrow : null;
         tl.quality = quality;
         tl.at = now;
+        if (quality >= 8 && color >= 0 && color <= 3) {
+            if (dist > 0 && dist <= 130) {
+                tl.good = { id, dist, color, status: tl.status, arrow: tl.arrow, quality, at: now };
+            } else {
+                tl.good = null;
+            }
+        }
         if (changed && log) log('tl: #' + id + ' color=' + color + ' status=' + status + ' dist=' + dist + 'm q=' + quality);
     } else {
         tl.active = false;
+        tl.good = null;
     }
 }
 

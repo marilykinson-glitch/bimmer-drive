@@ -627,7 +627,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.5' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.5 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.6' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.6 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -635,7 +635,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.5', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.6', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -845,7 +845,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.5'
+    ok(comp.version === '1.3.6'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -861,7 +861,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.5 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.6 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1034,7 +1034,7 @@ setInterval(() => {
             }),
         };
         const sliPath = path.join(runDir, 'sli-test');
-        const bridge = OB.createOemBridge({ someipHub: fakeHub, run: runDir, sliFile: sliPath, log: () => {} });
+        const bridge = OB.createOemBridge({ someipHub: fakeHub, run: runDir, sliFile: sliPath, addUpdateDelayMs: 0, log: () => {} });
 
         // First tick lazily initializes proxies
         const tB = Date.now();
@@ -1229,6 +1229,51 @@ setInterval(() => {
         const dTlOff = BD.decideSigns(ctrlTlOff, null, false, tTl);
         ok(dTlStale.oemInject.alert === null && dTlOff.oemInject.alert === null,
             'decideSigns clears synthesized traffic_light alert when stale or tlaCountry=off');
+
+        // KAFAS4 hysteresis: keeps high-quality light across transient q<8 noise, drops after 3.5s or sentinel
+        BD._reset();
+        const tHys = tTl + 10000;
+        const dFreshLowQ = (() => {
+            SC.onTrafficLight(BD.camState, {
+                trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 6,
+            }, tHys, () => {});
+            return BD.decideSigns(ctrlTl, null, false, tHys);
+        })();
+        BD._reset();
+        const dFreshFar = (() => {
+            SC.onTrafficLight(BD.camState, {
+                trafficLightID: 12, trafficLightPositionX: 200, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
+            }, tHys, () => {});
+            return BD.decideSigns(ctrlTl, null, false, tHys);
+        })();
+        BD._reset();
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 60, trafficLightPositionX: 82, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
+        }, tHys, () => {});
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
+        }, tHys + 600, () => {});
+        const dHysHold = BD.decideSigns(ctrlTl, null, false, tHys + 600);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
+        }, tHys + 3400, () => {});
+        const dHysAlmost = BD.decideSigns(ctrlTl, null, false, tHys + 3400);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
+        }, tHys + 3600, () => {});
+        const dHysExpired = BD.decideSigns(ctrlTl, null, false, tHys + 3600);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 60, trafficLightPositionX: 80, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
+        }, tHys + 4000, () => {});
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 63, trafficLightPositionX: 255, trafficLightColor: 15, qualityRecognitionTrafficLight: 15,
+        }, tHys + 4100, () => {});
+        const dHysSentinel = BD.decideSigns(ctrlTl, null, false, tHys + 4100);
+        ok(dFreshLowQ.oemInject.alert === null && dFreshFar.oemInject.alert === null
+            && dHysHold.oemInject.alert && dHysHold.oemInject.alert.kind === 'tl_green' && dHysHold.oemInject.alert.dist === 82
+            && dHysAlmost.oemInject.alert && dHysAlmost.oemInject.alert.kind === 'tl_green'
+            && dHysExpired.oemInject.alert === null && dHysSentinel.oemInject.alert === null,
+            'KAFAS4 traffic-light hysteresis preserves good detection through transient q<8 noise, expires after 3.5s, and clears on sentinel');
         BD._reset();
 
         // ---- 3g. LD_PRELOAD hook monitor, boot guards & 0xb51d hand-over ----
@@ -1246,6 +1291,22 @@ setInterval(() => {
         monNoEnv.poll(1000); monNoEnv.poll(70000);
         ok(monNoEnv.status().loaded === false && monNoEnv.status().confirmed === false && fs.readFileSync(hkState, 'utf8') === '1\n',
             'hook monitor: a boot without the env file (hook not armed) never confirms the boot guard');
+        // Without envFile (e.g. Store upgrade after old deactivate), libName + /proc/<pid>/maps keeps loaded & carrying while never confirming guard
+        let hkHasLib = true;
+        const monLibNoEnv = OB.createHookMonitor({
+            envFile: hkEnv, markerFile: hkMark, stateFile: hkState, disabledFile: path.join(hkDir, 'adas-guard.disabled'),
+            libName: 'libbimmer-icon.so', hasLib: () => hkHasLib, stableMs: 60000, checkMs: 1000, carryMs: 3500,
+        });
+        monLibNoEnv.poll(1000);
+        fs.writeFileSync(hkMark, 'pid=4321 n=9\n');
+        monLibNoEnv.poll(70000);
+        ok(monLibNoEnv.status().requested === false && monLibNoEnv.status().loaded === true
+            && monLibNoEnv.status().carrying === true && monLibNoEnv.status().confirmed === false
+            && fs.readFileSync(hkState, 'utf8') === '1\n',
+            'hook monitor: without envFile, libName in maps keeps loaded & carrying for upgrades without confirming guard');
+        hkHasLib = false;
+        ok(monLibNoEnv.poll(72000).loaded === false && monLibNoEnv.status().confirmed === false,
+            'hook monitor: without envFile and without libName in maps, loaded stays false');
         fs.writeFileSync(hkEnv, 'LD_PRELOAD=x\n');
         const mon = mkMon();
         ok(mon.poll(1000).loaded === true && mon.status().pid === 4321 && mon.status().carrying === false && mon.status().confirmed === false,
@@ -1323,7 +1384,7 @@ setInterval(() => {
         };
         const hBridge = OB.createOemBridge({
             someipHub: hHub, run: runDir, sliFile: path.join(runDir, 'sli-hook-test'), iconsDir: path.join(tmp, 'icons-hook-test'),
-            iconHook: fakeMon(iconSt), sliHook: fakeMon(sliSt), log: () => {},
+            iconHook: fakeMon(iconSt), sliHook: fakeMon(sliSt), addUpdateDelayMs: 0, log: () => {},
         });
         const hWant = (lim, alert) => ({ active: true, sliLimit: lim, alert: alert || null, speedKmh: 50, extNavActive: false });
         const camAlert = { kind: 'penalty', label: 'Camera', dist: 250, speed: 60 };
@@ -1379,6 +1440,43 @@ setInterval(() => {
             && hSet[hSet.length - 1].val.limitSpeedNavGraph === 'DATEN_NICHT_VERFUEGBAR',
             'oem-bridge: a clear of 0xb51d that was skipped or rejected is retried until it lands, then stops');
         hBridge.stop();
+
+        // Delayed add -> updateEventsOnRoute settle window
+        ok(OB.ADD_UPDATE_DELAY_MS === 150, 'oem-bridge defaults add -> updateEventsOnRoute settle delay to 150ms');
+        const dPmg = [];
+        const dHub = {
+            nativeTick: (fn) => Promise.resolve().then(fn),
+            generateTarget: (k, entry) => Promise.resolve({ name: entry.iface, instances: k === 'oem_pmg' ? { Main_Instance: 128 } : { 1: 1 } }),
+            getBinding: () => ({
+                buildProxy: () => Promise.resolve({
+                    init: () => Promise.resolve(),
+                    isAvailable: () => true,
+                    subscribeToAvailability: () => {},
+                    subscribe: () => Promise.resolve(),
+                    getValue: () => Promise.resolve({ guidanceState: 'INACTIVE' }),
+                    setValue: () => Promise.resolve(),
+                    callMethod: (m, args) => { dPmg.push({ m, args, at: Date.now() }); return Promise.resolve(); },
+                }),
+            }),
+        };
+        const dBridge = OB.createOemBridge({
+            someipHub: dHub, run: runDir, sliFile: path.join(runDir, 'sli-delay-test'),
+            iconsDir: path.join(tmp, 'icons-delay-test'),
+            iconHook: fakeMon(iconSt), sliHook: fakeMon(sliSt), addUpdateDelayMs: 25, log: () => {},
+        });
+        const tD = Date.now();
+        dBridge.update(hWant(60, camAlert), tD);
+        await sleep(15);
+        dBridge.update(hWant(60, camAlert), tD + 20);
+        await sleep(10);
+        const addsEarly = dPmg.filter((c) => c.m === 'addEventsOnRoute');
+        const updsEarly = dPmg.filter((c) => c.m === 'updateEventsOnRoute');
+        await sleep(45);
+        const updsLate = dPmg.filter((c) => c.m === 'updateEventsOnRoute');
+        ok(addsEarly.length === 1 && updsEarly.length === 0 && updsLate.length === 1
+            && updsLate[0].at - addsEarly[0].at >= 20,
+            'oem-bridge waits addUpdateDelayMs between addEventsOnRoute and updateEventsOnRoute');
+        dBridge.stop();
 
         if (availCb) availCb(false);
         bridge.stop();
