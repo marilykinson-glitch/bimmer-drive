@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.9';
+const VERSION = '1.3.10';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -1474,6 +1474,7 @@ function run() {
     let bluezHud = null;
     let serialBridge = null;
     const vmHudRawFilter = vmHud.createRawFilter();
+    let vmHudTailBuf = Buffer.alloc(0);
     if (CFG.vmHud) {
         bluezHud = dbusBluezHud.createBluezHud({
             socketPath: CFG.dbusSock,
@@ -1500,21 +1501,41 @@ function run() {
                     vmhud.limit = null;
                     vmhud.alert = null;
                     vmhud.navAlert = null;
+                    vmHudTailBuf = Buffer.alloc(0);
                 }
                 try { coordinate(Date.now()); } catch (e) {}
             },
             onFrame: (ev) => onVmHudEvent('usb', ev),
             onRaw: (msg) => {
                 const now = Date.now();
-                if (msg && msg.dir === 'rx' && typeof msg.hex === 'string' && msg.hex.length >= 64 && msg.hex.length <= 32768
-                    && msg.hex.slice(0, 8).toLowerCase() === 'a55a37c3' && msg.hex.slice(24, 26).toLowerCase() === '40'
-                    && /^[0-9a-fA-F]+$/.test(msg.hex)) {
-                    const nav = vmHud.parseNavFrame(Buffer.from(msg.hex, 'hex'));
-                    if (nav) {
+                if (msg && msg.dir === 'rx' && typeof msg.hex === 'string' && msg.hex.length >= 2 && msg.hex.length <= 32768
+                    && (msg.hex.length % 2) === 0 && /^[0-9a-fA-F]+$/.test(msg.hex)) {
+                    const rawBuf = Buffer.from(msg.hex, 'hex');
+                    let recoveredNav = null;
+                    if (rawBuf.length >= 13 && rawBuf[0] === 0xA5 && rawBuf[1] === 0x5A && rawBuf[2] === 0x37 && rawBuf[3] === 0xC3) {
+                        if (rawBuf[12] === 0x40) {
+                            recoveredNav = vmHud.parseNavFrame(rawBuf);
+                            if (recoveredNav) {
+                                vmHudTailBuf = Buffer.alloc(0);
+                            } else {
+                                vmHudTailBuf = rawBuf.length > 512 ? rawBuf.slice(rawBuf.length - 512) : rawBuf;
+                                recoveredNav = vmHud.parseNavTailChunk(vmHudTailBuf);
+                                if (recoveredNav) vmHudTailBuf = Buffer.alloc(0);
+                            }
+                        } else {
+                            vmHudTailBuf = Buffer.alloc(0);
+                        }
+                    } else {
+                        vmHudTailBuf = vmHudTailBuf.length ? Buffer.concat([vmHudTailBuf, rawBuf]) : rawBuf;
+                        if (vmHudTailBuf.length > 512) vmHudTailBuf = vmHudTailBuf.slice(vmHudTailBuf.length - 512);
+                        recoveredNav = vmHud.parseNavTailChunk(vmHudTailBuf);
+                        if (recoveredNav) vmHudTailBuf = Buffer.alloc(0);
+                    }
+                    if (recoveredNav) {
                         vmhud.at = now;
                         vmhud.transport = 'usb';
                         vmhud.connected = true;
-                        applyNavPayload(nav, now);
+                        applyNavPayload(recoveredNav, now);
                         try { coordinate(now); } catch (e) {}
                     }
                 }

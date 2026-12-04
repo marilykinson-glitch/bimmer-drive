@@ -270,8 +270,10 @@ static void maybe_patch_message(const void *msg) {
     sli_state_t st;
     read_sli_state(&st);
 
+    uint8_t orig[128];
     uint8_t buf[128];
-    memcpy(buf, body, len);
+    memcpy(orig, body, len);
+    memcpy(buf, orig, len);
     int patched = 0;
     int sli_patched = 0;
 
@@ -306,9 +308,9 @@ static void maybe_patch_message(const void *msg) {
     if (sli_patched) __sync_fetch_and_add(&g_sli_patched, 1UL);
     if (patched) {
         g_set_payload_data((void *)msg, buf, len);
-        trace_packet(meth, len, body, buf, 1);
+        trace_packet(meth, len, orig, buf, 1);
     } else {
-        trace_packet(meth, len, body, NULL, 0);
+        trace_packet(meth, len, orig, NULL, 0);
     }
 }
 

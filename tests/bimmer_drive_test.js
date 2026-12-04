@@ -373,6 +373,17 @@ function ok(cond, msg) {
     proto.feed(VH.buildC3Frame(0x40, Buffer.from([1, 2, 3, 4])));
     ok(txLog.some((x) => x.label === 'SpeedRate') && txLog.some((x) => x.label === 'HUDLight') && txLog.some((x) => x.label === 'BuzzerSwitch'),
         '0x50/0x51/0x53 queries receive valid C3 replies');
+
+    // Corrupted image bytes preceding the next C3 frame still recover nav alert tail metadata
+    const nB = Buffer.from('Camera phạt nguội', 'utf8');
+    const cB = Buffer.from('Nguyễn Văn Linh', 'utf8');
+    const dB = Buffer.alloc(4);
+    dB.writeUInt32BE(310, 0);
+    const corruptedTail = Buffer.concat([Buffer.from([0xAA, 0xBB, 0xCC, 0xDD]), dB, Buffer.from([nB.length]), nB, Buffer.from([cB.length]), cB, Buffer.alloc(8)]);
+    proto.feed(Buffer.concat([corruptedTail, VH.buildC3Frame(0x50, Buffer.alloc(0))]));
+    const recEv = rxEvents.find((e) => e.kind === 'nav' && e.nav && e.nav.nextRoad === 'Camera phạt nguội');
+    ok(recEv && recEv.nav.dist === 310 && recEv.nav.currentRoad === 'Nguyễn Văn Linh',
+        'createProtocol recovers nav alert from corrupted cmd 0x40 prefix before next C3 sync');
 }
 
 /* ---- 4. UI Rendering Across All 5 Tabs + MGU Studio Waking State ---- */
@@ -627,7 +638,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.9' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.9 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.10' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.10 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -635,7 +646,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.9', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.10', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -737,6 +748,47 @@ setInterval(() => {
         const rawLine = rf({ t: 'raw', dir: 'rx', hex: realNavHex }, 100000);
         ok(typeof rawLine === 'string' && rawLine.indexOf('rx 40 img=1 d=190') >= 0 && rawLine.indexOf('Nguyễn Lương Bằng') >= 0,
             'createRawFilter summarizes cmd 0x40 text frames instead of dropping them silently');
+
+        // parseNavTailChunk: corrupted RGB565 image prefix + intact trailing alert metadata
+        const camNextB = Buffer.from('Camera giao thông', 'utf8');
+        const camCurB = Buffer.from('Nguyễn Văn Linh', 'utf8');
+        const camDistB = Buffer.alloc(4);
+        camDistB.writeUInt32BE(250, 0);
+        const rgbNoise = Buffer.from([0xF8, 0x1F, 0x07, 0xE0, 0xFF, 0xD8, 0x00, 0x11, 0x22, 0x33]);
+        const tailPkt = Buffer.concat([rgbNoise, camDistB, Buffer.from([camNextB.length]), camNextB, Buffer.from([camCurB.length]), camCurB, Buffer.alloc(8, 0x55)]);
+        const parsedTail = VH.parseNavTailChunk(tailPkt);
+        const tailCls = parsedTail ? VH.classifyNavAlert(parsedTail.nextRoad) : null;
+        ok(parsedTail && parsedTail.dist === 250 && parsedTail.nextRoad === 'Camera giao thông'
+            && parsedTail.currentRoad === 'Nguyễn Văn Linh' && tailCls && tailCls.kind === 'traffic',
+            'parseNavTailChunk recovers camera title, road name, and distance despite corrupted RGB565 image prefix');
+
+        // Split across 2 BLE continuation chunks in the middle of the alert/road strings
+        const parkNextB = Buffer.from('Cấm dừng - Cấm đỗ', 'utf8');
+        const parkCurB = Buffer.from('Đường Số 1C', 'utf8');
+        const parkDistB = Buffer.alloc(4);
+        parkDistB.writeUInt32BE(180, 0);
+        const parkFull = Buffer.concat([Buffer.from([0xDE, 0xAD, 0xBE, 0xEF]), parkDistB, Buffer.from([parkNextB.length]), parkNextB, Buffer.from([parkCurB.length]), parkCurB, Buffer.alloc(8)]);
+        const splitAt = Math.floor(parkFull.length / 2);
+        const part1 = parkFull.slice(0, splitAt);
+        const part2 = parkFull.slice(splitAt);
+        ok(VH.parseNavTailChunk(part1) === null, 'parseNavTailChunk returns null before the trailing chunk completes');
+        const joinedTail = VH.parseNavTailChunk(Buffer.concat([part1, part2]));
+        ok(joinedTail && joinedTail.dist === 180 && joinedTail.nextRoad === 'Cấm dừng - Cấm đỗ' && joinedTail.currentRoad === 'Đường Số 1C',
+            'parseNavTailChunk decodes compound alert split across 2 BLE continuation chunks');
+
+        const rfTail = VH.createRawFilter({ repeatMs: 30000 });
+        const rfTail1 = rfTail({ t: 'raw', dir: 'rx', hex: part1.toString('hex') }, 200000);
+        const rfTail2 = rfTail({ t: 'raw', dir: 'rx', hex: part2.toString('hex') }, 200050);
+        ok(rfTail1 === null && typeof rfTail2 === 'string' && rfTail2.indexOf('rx 40-tail d=180') >= 0
+            && rfTail2.indexOf('Cấm dừng - Cấm đỗ') >= 0 && rfTail2.indexOf('Đường Số 1C') >= 0,
+            'createRawFilter reassembles continuation chunks and emits rx 40-tail summary');
+
+        // Reject random noise and non-alert street captions
+        const nonAlertB = Buffer.from('Đường Nguyễn Văn Linh', 'utf8');
+        const nonAlertPkt = Buffer.concat([camDistB, Buffer.from([nonAlertB.length]), nonAlertB, Buffer.from([0])]);
+        const binNoise = Buffer.from([0x10, 0xFF, 0xFE, 0xFD, 0x80, 0x90, 0x05, 0x01, 0x02, 0x03, 0x04, 0x05]);
+        ok(VH.parseNavTailChunk(nonAlertPkt) === null && VH.parseNavTailChunk(binNoise) === null,
+            'parseNavTailChunk ignores random binary noise and plain non-alert street names');
     }
 
     // classifyNavAlert across all 35 alert kinds, disambiguation, and normal streets
@@ -860,7 +912,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.9'
+    ok(comp.version === '1.3.10'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -876,7 +928,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.9 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.10 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');

@@ -196,6 +196,51 @@ function parseNavFrame(buf) {
     return { dir, dist, nextRoad, currentRoad, imgLen };
 }
 
+function hasCtrlByte(buf, start, len) {
+    for (let i = 0; i < len; i++) {
+        const b = buf[start + i];
+        if (b < 0x20 || b === 0x7F) return true;
+    }
+    return false;
+}
+
+/**
+ * Recover trailing metadata `[optional dist: 4B BE] [nlen: 1B (3..80)] [nextRoad UTF-8] [clen: 1B (0..80)] [currentRoad UTF-8]`
+ * from fragmented/image-corrupted `cmd 0x40` BLE chunks sent by VietMap Live.
+ */
+function parseNavTailChunk(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 5) return null;
+    let best = null;
+    for (let i = 0; i <= buf.length - 5; i++) {
+        const nlen = buf[i];
+        if (nlen < 3 || nlen > 80 || i + 1 + nlen + 1 > buf.length) continue;
+        if (hasCtrlByte(buf, i + 1, nlen)) continue;
+        const nextRoad = buf.slice(i + 1, i + 1 + nlen).toString('utf8');
+        if (nextRoad.indexOf('\uFFFD') >= 0) continue;
+        if (!classifyNavAlert(nextRoad)) continue;
+        const clenOff = i + 1 + nlen;
+        const clen = buf[clenOff];
+        if (clen > 80 || clenOff + 1 + clen > buf.length) continue;
+        let currentRoad = '';
+        if (clen > 0) {
+            if (hasCtrlByte(buf, clenOff + 1, clen)) continue;
+            currentRoad = buf.slice(clenOff + 1, clenOff + 1 + clen).toString('utf8');
+            if (currentRoad.indexOf('\uFFFD') >= 0) continue;
+        }
+        let dist = null;
+        if (i >= 4) {
+            const rawDist = buf.readUInt32BE(i - 4);
+            if (rawDist > 0 && rawDist < 30000) dist = rawDist;
+        }
+        if (!best
+            || (dist !== null && best.dist === null)
+            || ((dist !== null) === (best.dist !== null) && nlen > best.nlen)) {
+            best = { dist, nextRoad, currentRoad, nlen };
+        }
+    }
+    return best ? { dir: 0, dist: best.dist, nextRoad: best.nextRoad, currentRoad: best.currentRoad, imgLen: -1 } : null;
+}
+
 function mergeAlerts(camAlert, navAlert) {
     if (navAlert && navAlert.ignored) {
         if (camAlert && !camAlert.speed && navAlert.dist > 0 && Math.abs(camAlert.dist - navAlert.dist) <= 120) {
@@ -440,7 +485,11 @@ function createProtocol(opts) {
                 if (rx.length > 3) rx = rx.slice(rx.length - 3);
                 return;
             }
-            if (syncIdx > 0) rx = rx.slice(syncIdx);
+            if (syncIdx > 0) {
+                const tailNav = parseNavTailChunk(rx.slice(0, syncIdx));
+                if (tailNav) onUpdate({ kind: 'nav', nav: tailNav });
+                rx = rx.slice(syncIdx);
+            }
             if (rx.length < 8) return;
 
             const kind = rx[3];
@@ -509,31 +558,62 @@ function createRawFilter(opts) {
     const o = opts || {};
     const repeatMs = Number(o.repeatMs) || 30000;
     const last = {};
+    let tailBuf = Buffer.alloc(0);
     return function rawLine(msg, now) {
         if (!msg || msg.t !== 'raw') return null;
         const t = new Date(now).toISOString();
         if (msg.evt) return t + ' evt ' + String(msg.evt).slice(0, 24) + (msg.name ? ' ' + String(msg.name).slice(0, 24) : '');
         if (msg.dir !== 'rx' || typeof msg.hex !== 'string') return null;
         const hex = msg.hex.toLowerCase();
-        if (hex.length < 42 || hex.length > 32768 || hex.indexOf('a55a37c3') !== 0 || !/^[0-9a-f]+$/.test(hex)) return null;
-        const cmd = hex.slice(24, 26);
-        if (cmd === '40') {
-            const nav = parseNavFrame(Buffer.from(hex, 'hex'));
-            const key = nav ? (String(nav.nextRoad || '') + '|' + String(nav.currentRoad || '')) : ('raw_len=' + Math.floor(hex.length / 2));
-            const prev = last[cmd];
-            if (prev && prev.body === key && (now - prev.at) < repeatMs) return null;
-            last[cmd] = { body: key, at: now };
-            if (nav) {
-                return t + ' rx 40 img=' + nav.imgLen + ' d=' + nav.dist + ' next=' + JSON.stringify(nav.nextRoad) + ' road=' + JSON.stringify(nav.currentRoad);
+        if (hex.length < 2 || hex.length > 32768 || (hex.length % 2) !== 0 || !/^[0-9a-f]+$/.test(hex)) return null;
+        if (hex.indexOf('a55a37c3') === 0 && hex.length >= 42) {
+            const cmd = hex.slice(24, 26);
+            if (cmd === '40') {
+                const rawBuf = Buffer.from(hex, 'hex');
+                const nav = parseNavFrame(rawBuf);
+                if (nav) {
+                    tailBuf = Buffer.alloc(0);
+                    const key = String(nav.nextRoad || '') + '|' + String(nav.currentRoad || '');
+                    const prev = last[cmd];
+                    if (prev && prev.body === key && (now - prev.at) < repeatMs) return null;
+                    last[cmd] = { body: key, at: now };
+                    return t + ' rx 40 img=' + nav.imgLen + ' d=' + nav.dist + ' next=' + JSON.stringify(nav.nextRoad) + ' road=' + JSON.stringify(nav.currentRoad);
+                }
+                tailBuf = rawBuf.length > 512 ? rawBuf.slice(rawBuf.length - 512) : rawBuf;
+                const tailNav = parseNavTailChunk(tailBuf);
+                if (tailNav) {
+                    tailBuf = Buffer.alloc(0);
+                    const tailKey = String(tailNav.nextRoad || '') + '|' + String(tailNav.currentRoad || '');
+                    const prevTail = last['40-tail'];
+                    if (prevTail && prevTail.body === tailKey && (now - prevTail.at) < repeatMs) return null;
+                    last['40-tail'] = { body: tailKey, at: now };
+                    return t + ' rx 40-tail d=' + tailNav.dist + ' next=' + JSON.stringify(tailNav.nextRoad) + ' road=' + JSON.stringify(tailNav.currentRoad);
+                }
+                const key = 'raw_len=' + Math.floor(hex.length / 2);
+                const prev = last[cmd];
+                if (prev && prev.body === key && (now - prev.at) < repeatMs) return null;
+                last[cmd] = { body: key, at: now };
+                return t + ' rx 40 raw_len=' + Math.floor(hex.length / 2);
             }
-            return t + ' rx 40 raw_len=' + Math.floor(hex.length / 2);
+            tailBuf = Buffer.alloc(0);
+            if (hex.length > 600) return null;
+            const body = hex.slice(26, hex.length - 16);
+            const prev = last[cmd];
+            if (prev && prev.body === body && (now - prev.at) < repeatMs) return null;
+            last[cmd] = { body, at: now };
+            return t + ' rx ' + cmd + ' ' + body;
         }
-        if (hex.length > 600) return null;
-        const body = hex.slice(26, hex.length - 16);
-        const prev = last[cmd];
-        if (prev && prev.body === body && (now - prev.at) < repeatMs) return null;
-        last[cmd] = { body, at: now };
-        return t + ' rx ' + cmd + ' ' + body;
+        const chunkBuf = Buffer.from(hex, 'hex');
+        tailBuf = tailBuf.length ? Buffer.concat([tailBuf, chunkBuf]) : chunkBuf;
+        if (tailBuf.length > 512) tailBuf = tailBuf.slice(tailBuf.length - 512);
+        const tailNav = parseNavTailChunk(tailBuf);
+        if (!tailNav) return null;
+        tailBuf = Buffer.alloc(0);
+        const tailKey = String(tailNav.nextRoad || '') + '|' + String(tailNav.currentRoad || '');
+        const prevTail = last['40-tail'];
+        if (prevTail && prevTail.body === tailKey && (now - prevTail.at) < repeatMs) return null;
+        last['40-tail'] = { body: tailKey, at: now };
+        return t + ' rx 40-tail d=' + tailNav.dist + ' next=' + JSON.stringify(tailNav.nextRoad) + ' road=' + JSON.stringify(tailNav.currentRoad);
     };
 }
 
@@ -689,6 +769,7 @@ module.exports = {
     ALERT_LABELS,
     createRawFilter,
     parseNavFrame,
+    parseNavTailChunk,
     classifyNavAlert,
     mergeAlerts,
     splitCams,
