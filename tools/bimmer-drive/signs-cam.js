@@ -21,6 +21,10 @@ const DEFAULT_HOLD_KM = 0.3;
 const DEFAULT_MIN_LIMIT = 10;
 const ERR_LIMIT = Math.max(3, Number(process.env.BD_NAV_ERR_LIMIT) || 8);
 const EMPTY_LIMIT = Math.max(1, Number(process.env.BD_NAV_EMPTY_LIMIT) || 5);
+const TL_ONSET_MS = 600;
+const TL_DROP_GRACE_MS = 1200;
+const TL_CLOSE_CLEAR_M = 25;
+const TL_GOOD_HOLD_MS = 3500;
 
 const TARGETS = {
     camera: { iface: 'de.bmw.environmentalmodel.SignRecognitionFrontCamera', broadcasts: ['TrafficSignRecognitionFrontCamera'] },
@@ -125,14 +129,14 @@ function createState(opts) {
         speed: null, speedAt: 0, stillAt: 0, up: { camera: null, speed: null, map: null, tl: null }, error: null, ready: false,
         odo: 0,
         map: { cls: null, limit: 0, low: 0, unit: null, match: null, next: null, nextLimit: 0, raw: null, at: 0, odo: 0, events: 0, quick: 0, periodic: false, error: null, ready: false },
-        tl: { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, at: 0, events: 0, error: null },
+        tl: { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, lostAt: 0, at: 0, events: 0, error: null },
     };
 }
 
 function onTrafficLight(st, v, now, log) {
     if (!v || typeof v !== 'object') return;
     if (!st.tl) {
-        st.tl = { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, at: 0, events: 0, error: null };
+        st.tl = { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, lostAt: 0, at: 0, events: 0, error: null };
     }
     const tl = st.tl;
     tl.events++;
@@ -148,6 +152,8 @@ function onTrafficLight(st, v, now, log) {
         && Number.isFinite(quality) && quality > 0 && quality < 15;
     if (valid) {
         const changed = !tl.active || tl.color !== color || tl.id !== id;
+        const prevGood = tl.good;
+        const prevLostAt = tl.lostAt || 0;
         tl.active = true;
         tl.id = id;
         tl.dist = dist;
@@ -156,17 +162,31 @@ function onTrafficLight(st, v, now, log) {
         tl.arrow = Number.isFinite(arrow) ? arrow : null;
         tl.quality = quality;
         tl.at = now;
+        tl.lostAt = 0;
         if (quality >= 8 && color >= 0 && color <= 3) {
             if (dist > 0 && dist <= 130) {
-                tl.good = { id, dist, color, status: tl.status, arrow: tl.arrow, quality, at: now };
+                const cont = !!(prevGood && prevGood.at && now >= prevGood.at - 2000 && (now - prevGood.at) < TL_GOOD_HOLD_MS
+                    && (!prevLostAt || (now >= prevLostAt && (now - prevLostAt) < TL_DROP_GRACE_MS)));
+                const since = (cont && prevGood.since !== undefined) ? prevGood.since : now;
+                tl.good = { id, dist, color, status: tl.status, arrow: tl.arrow, quality, at: now, since };
             } else {
                 tl.good = null;
             }
+        } else if (prevLostAt && now - prevLostAt >= TL_DROP_GRACE_MS) {
+            tl.good = null;
         }
         if (changed && log) log('tl: #' + id + ' color=' + color + ' status=' + status + ' dist=' + dist + 'm q=' + quality);
     } else {
         tl.active = false;
-        tl.good = null;
+        const confirmedGood = !!(tl.good && tl.good.at && tl.good.since !== undefined
+            && (tl.good.at - tl.good.since) >= TL_ONSET_MS
+            && Number(tl.good.dist) >= TL_CLOSE_CLEAR_M);
+        if (confirmedGood) {
+            if (!tl.lostAt) tl.lostAt = now;
+        } else {
+            tl.good = null;
+            tl.lostAt = 0;
+        }
     }
 }
 
@@ -716,6 +736,7 @@ function start(st, o) {
 
 module.exports = {
     mapPick, onMap, mapCurrent, onTrafficLight, MAP_NONE, DEFAULT_HOLD_KM, DEFAULT_MIN_LIMIT,
+    TL_ONSET_MS, TL_DROP_GRACE_MS, TL_CLOSE_CLEAR_M, TL_GOOD_HOLD_MS,
     pick, createState, onEvent, onSpeed, current, speed, start, TARGETS,
     findInterfaces, pickFields, enumTables, maneuver, navOf, eventManeuver, queryRequest,
 };

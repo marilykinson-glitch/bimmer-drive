@@ -627,7 +627,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.7' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.7 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.8' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.8 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -635,7 +635,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.7', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.8', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -845,7 +845,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.7'
+    ok(comp.version === '1.3.8'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -861,7 +861,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.7 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.8 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1189,26 +1189,34 @@ setInterval(() => {
         SC.onTrafficLight(BD.camState, {
             trafficLightID: 7, trafficLightPositionX: 55, trafficLightColor: 2, trafficLightStatus: 1, trafficLightArrow: 2, qualityRecognitionTrafficLight: 9,
         }, tTl, () => {});
-        const dTlOnly = BD.decideSigns(ctrlTl, null, false, tTl);
-        ok(dTlOnly.oemInject.alert && dTlOnly.oemInject.alert.kind === 'tl_green'
-            && dTlOnly.oemInject.alert.dist === 55 && dTlOnly.oemInject.alert.label === BD.tlLabel(2)
+        const dTlUnconfirmed = BD.decideSigns(ctrlTl, null, false, tTl);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 7, trafficLightPositionX: 53, trafficLightColor: 2, trafficLightStatus: 1, trafficLightArrow: 2, qualityRecognitionTrafficLight: 9,
+        }, tTl + 600, () => {});
+        const dTlOnly = BD.decideSigns(ctrlTl, null, false, tTl + 600);
+        ok(dTlUnconfirmed.oemInject.alert === null
+            && dTlOnly.oemInject.alert && dTlOnly.oemInject.alert.kind === 'tl_green'
+            && dTlOnly.oemInject.alert.dist === 53 && dTlOnly.oemInject.alert.label === BD.tlLabel(2)
             && BD.tlAlertKind(0) === 'tl_red' && BD.tlAlertKind(1) === 'tl_yellow'
             && BD.tlAlertKind(2) === 'tl_green' && BD.tlAlertKind(3) === 'tl_red_yellow',
-            'decideSigns maps KAFAS4 0-based 0xd536 color (0=red,1=yellow,2=green,3=red_yellow)');
+            'decideSigns confirms KAFAS4 0xd536 after >=600ms and maps 0-based color (0=red,1=yellow,2=green,3=red_yellow)');
         // Filters out distant (>130m) and low-quality (<8) traffic lights
         SC.onTrafficLight(BD.camState, {
             trafficLightID: 8, trafficLightPositionX: 200, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
-        }, tTl + 100, () => {});
-        const dTlFar = BD.decideSigns(ctrlTl, null, false, tTl + 100);
+        }, tTl + 700, () => {});
+        const dTlFar = BD.decideSigns(ctrlTl, null, false, tTl + 700);
         SC.onTrafficLight(BD.camState, {
             trafficLightID: 9, trafficLightPositionX: 80, trafficLightColor: 0, qualityRecognitionTrafficLight: 6,
-        }, tTl + 200, () => {});
-        const dTlLowQ = BD.decideSigns(ctrlTl, null, false, tTl + 200);
+        }, tTl + 800, () => {});
+        const dTlLowQ = BD.decideSigns(ctrlTl, null, false, tTl + 800);
         ok(dTlFar.oemInject.alert === null && dTlLowQ.oemInject.alert === null,
             'decideSigns filters out distant (>130m) and low-quality (<8) KAFAS4 traffic lights');
         SC.onTrafficLight(BD.camState, {
             trafficLightID: 7, trafficLightPositionX: 55, trafficLightColor: 0, trafficLightStatus: 1, trafficLightArrow: 2, qualityRecognitionTrafficLight: 9,
-        }, tTl + 300, () => {});
+        }, tTl + 900, () => {});
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 7, trafficLightPositionX: 52, trafficLightColor: 0, trafficLightStatus: 1, trafficLightArrow: 2, qualityRecognitionTrafficLight: 9,
+        }, tTl + 1500, () => {});
         // oem-icons PNG generation & atomic 0644 icon materialization
         const OI = require('../tools/bimmer-drive/oem-icons');
         const zlib = require('zlib');
@@ -1247,13 +1255,13 @@ setInterval(() => {
             'decideSigns prioritizes VietMap camera alert over KAFAS4 traffic light');
         // Clears when stale or tlaCountry=off
         BD.vmhud.alert = null;
-        const dTlStale = BD.decideSigns(ctrlTl, null, false, tTl + 3000);
+        const dTlStale = BD.decideSigns(ctrlTl, null, false, tTl + 5100);
         const ctrlTlOff = Object.assign({}, ctrlTl, { signDesired: Object.assign({}, ctrlTl.signDesired, { tlaCountry: 'off' }) });
-        const dTlOff = BD.decideSigns(ctrlTlOff, null, false, tTl);
+        const dTlOff = BD.decideSigns(ctrlTlOff, null, false, tTl + 1600);
         ok(dTlStale.oemInject.alert === null && dTlOff.oemInject.alert === null,
             'decideSigns clears synthesized traffic_light alert when stale or tlaCountry=off');
 
-        // KAFAS4 hysteresis: keeps high-quality light across transient q<8 noise, drops after 3.5s or sentinel
+        // KAFAS4 hysteresis + ghost rejection + occlusion grace + close clear
         BD._reset();
         const tHys = tTl + 10000;
         const dFreshLowQ = (() => {
@@ -1274,29 +1282,83 @@ setInterval(() => {
             trafficLightID: 60, trafficLightPositionX: 82, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
         }, tHys, () => {});
         SC.onTrafficLight(BD.camState, {
-            trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
-        }, tHys + 600, () => {});
-        const dHysHold = BD.decideSigns(ctrlTl, null, false, tHys + 600);
-        SC.onTrafficLight(BD.camState, {
-            trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
-        }, tHys + 3400, () => {});
-        const dHysAlmost = BD.decideSigns(ctrlTl, null, false, tHys + 3400);
-        SC.onTrafficLight(BD.camState, {
-            trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
-        }, tHys + 3600, () => {});
-        const dHysExpired = BD.decideSigns(ctrlTl, null, false, tHys + 3600);
-        SC.onTrafficLight(BD.camState, {
             trafficLightID: 60, trafficLightPositionX: 80, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
+        }, tHys + 600, () => {});
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
+        }, tHys + 1200, () => {});
+        const dHysHold = BD.decideSigns(ctrlTl, null, false, tHys + 1200);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
         }, tHys + 4000, () => {});
+        const dHysAlmost = BD.decideSigns(ctrlTl, null, false, tHys + 4000);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
+        }, tHys + 4200, () => {});
+        const dHysExpired = BD.decideSigns(ctrlTl, null, false, tHys + 4200);
+        ok(dFreshLowQ.oemInject.alert === null && dFreshFar.oemInject.alert === null
+            && dHysHold.oemInject.alert && dHysHold.oemInject.alert.kind === 'tl_green' && dHysHold.oemInject.alert.dist === 80
+            && dHysAlmost.oemInject.alert && dHysAlmost.oemInject.alert.kind === 'tl_green'
+            && dHysExpired.oemInject.alert === null,
+            'KAFAS4 traffic-light hysteresis preserves good detection through transient q<8 noise and expires after 3.5s');
+
+        // 1. Ghost flash rejection: single q=10 flash + sentinel never triggers or combines across sentinels
+        BD._reset();
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 1, trafficLightPositionX: 60, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
+        }, tHys + 5000, () => {});
+        const dGhost1 = BD.decideSigns(ctrlTl, null, false, tHys + 5000);
         SC.onTrafficLight(BD.camState, {
             trafficLightID: 63, trafficLightPositionX: 255, trafficLightColor: 15, qualityRecognitionTrafficLight: 15,
-        }, tHys + 4100, () => {});
-        const dHysSentinel = BD.decideSigns(ctrlTl, null, false, tHys + 4100);
-        ok(dFreshLowQ.oemInject.alert === null && dFreshFar.oemInject.alert === null
-            && dHysHold.oemInject.alert && dHysHold.oemInject.alert.kind === 'tl_green' && dHysHold.oemInject.alert.dist === 82
-            && dHysAlmost.oemInject.alert && dHysAlmost.oemInject.alert.kind === 'tl_green'
-            && dHysExpired.oemInject.alert === null && dHysSentinel.oemInject.alert === null,
-            'KAFAS4 traffic-light hysteresis preserves good detection through transient q<8 noise, expires after 3.5s, and clears on sentinel');
+        }, tHys + 5300, () => {});
+        const dGhostDrop = BD.decideSigns(ctrlTl, null, false, tHys + 5300);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 2, trafficLightPositionX: 55, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
+        }, tHys + 5800, () => {});
+        const dGhost2 = BD.decideSigns(ctrlTl, null, false, tHys + 5800);
+        ok(dGhost1.oemInject.alert === null && dGhostDrop.oemInject.alert === null && dGhost2.oemInject.alert === null,
+            'KAFAS4 ghost flash (<600ms) never pops HUD and resets cleanly across sentinels');
+
+        // 2. Far-occlusion grace (dist >= 25m): holds through <1200ms sentinel dropout, resumes, expires >=1200ms
+        BD._reset();
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 4, trafficLightPositionX: 85, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
+        }, tHys + 6000, () => {});
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 4, trafficLightPositionX: 80, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
+        }, tHys + 6600, () => {});
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 63, trafficLightPositionX: 255, trafficLightColor: 15, qualityRecognitionTrafficLight: 15,
+        }, tHys + 7000, () => {});
+        const dOccHold = BD.decideSigns(ctrlTl, null, false, tHys + 7800);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 4, trafficLightPositionX: 70, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
+        }, tHys + 7900, () => {});
+        const dOccResume = BD.decideSigns(ctrlTl, null, false, tHys + 7900);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 63, trafficLightPositionX: 255, trafficLightColor: 15, qualityRecognitionTrafficLight: 15,
+        }, tHys + 8000, () => {});
+        const dOccExpire = BD.decideSigns(ctrlTl, null, false, tHys + 9300);
+        ok(dOccHold.oemInject.alert && dOccHold.oemInject.alert.kind === 'tl_red' && dOccHold.oemInject.alert.dist === 80
+            && dOccResume.oemInject.alert && dOccResume.oemInject.alert.kind === 'tl_red' && dOccResume.oemInject.alert.dist === 70
+            && dOccExpire.oemInject.alert === null,
+            'KAFAS4 far-occlusion grace (>=25m) bridges <1.2s dropouts cleanly and expires after 1.2s');
+
+        // 3. Immediate close clear (dist < 25m): sentinel clears immediately (0ms grace)
+        BD._reset();
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 21, trafficLightPositionX: 35, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
+        }, tHys + 10000, () => {});
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 21, trafficLightPositionX: 22, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
+        }, tHys + 10600, () => {});
+        const dCloseLive = BD.decideSigns(ctrlTl, null, false, tHys + 10600);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 63, trafficLightPositionX: 255, trafficLightColor: 15, qualityRecognitionTrafficLight: 15,
+        }, tHys + 10700, () => {});
+        const dCloseGone = BD.decideSigns(ctrlTl, null, false, tHys + 10700);
+        ok(dCloseLive.oemInject.alert && dCloseLive.oemInject.alert.kind === 'tl_green' && dCloseGone.oemInject.alert === null,
+            'KAFAS4 clears immediately on sentinel when car is <25m from traffic light');
         BD._reset();
 
         // ---- 3g. LD_PRELOAD hook monitor, boot guards & 0xb51d hand-over ----

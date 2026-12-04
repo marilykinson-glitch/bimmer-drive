@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.7';
+const VERSION = '1.3.8';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -1077,11 +1077,17 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
     const vmSliLimit = (isOemNative && d.on && !placing && source === 'vmhud' && vmhudLimit) ? vmhudLimit : null;
     const tlRaw = camState.tl;
     const tlGood = (tlRaw && tlRaw.good) ? tlRaw.good : null;
+    const tlConfirmed = !!(tlGood && tlGood.at && tlGood.since !== undefined
+        && (tlGood.at - tlGood.since) >= signsCam.TL_ONSET_MS);
+    const tlRawLive = !!(tlRaw && tlRaw.active && tlRaw.at
+        && now >= tlRaw.at - 2000 && (now - tlRaw.at) < 2500);
+    const tlDropGrace = !!(tlRaw && !tlRaw.active && tlRaw.lostAt
+        && now >= tlRaw.lostAt && (now - tlRaw.lostAt) < signsCam.TL_DROP_GRACE_MS
+        && tlGood && Number(tlGood.dist) >= signsCam.TL_CLOSE_CLEAR_M);
     const tlFresh = (isOemNative && d.on && !placing && d.tlaCountry !== 'off'
-        && tlRaw && tlRaw.active && tlRaw.at
-        && now >= tlRaw.at - 2000 && (now - tlRaw.at) < 2500
-        && tlGood && tlGood.at
-        && now >= tlGood.at - 2000 && (now - tlGood.at) < 3500
+        && (tlRawLive || tlDropGrace)
+        && tlConfirmed
+        && now >= tlGood.at - 2000 && (now - tlGood.at) < signsCam.TL_GOOD_HOLD_MS
         && Number(tlGood.dist) > 0 && Number(tlGood.dist) <= 130
         && Number(tlGood.quality) >= 8
         && Number(tlGood.color) >= 0 && Number(tlGood.color) <= 3) ? tlGood : null;
@@ -1611,7 +1617,7 @@ module.exports = {
         liveControl = null; liveControlDir = null; labelSeq = null;
         renderer.targetSizes = {};
         if (camState.tl) {
-            Object.assign(camState.tl, { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, at: 0, events: 0, error: null });
+            Object.assign(camState.tl, { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, lostAt: 0, at: 0, events: 0, error: null });
         }
         Object.assign(vmhud, {
             transport: null, connected: false, model: null, at: 0,
