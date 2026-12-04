@@ -424,6 +424,10 @@ mgu.run({
             const signCluster = dragSign && dragSign.t === clTg ? Object.assign({}, geoClusterBase, { x: dragSign.x, y: dragSign.y, placed: true }) : geoClusterBase;
             const signHud = dragSign && dragSign.t === 'hud' ? Object.assign({}, geoHudBase, { x: dragSign.x, y: dragSign.y, placed: true }) : geoHudBase;
 
+            const isPureOem = !s.signPlace || s.signPlace === 'oem';
+            if (isPureOem && posMode === 'sign') posMode = 'cam';
+            const filterShort = { essential: 'Thông minh', cameras: 'Chỉ Camera', all: 'Tất cả', off: 'Tắt' };
+            const sourceShort = { auto: 'Tự động', vietmap: 'Ưu tiên VM', vietmap_only: 'Chỉ VietMap', bmw_only: 'Chỉ BMW' };
             const frontShort = { off: s.ar === 'off' ? 'tắt' : 'theo AR', slow30: '< 30 km/h', slow60: '< 60 km/h', always: 'luôn bật' };
             const v = {
                 page, posMode, edit, signEditing,
@@ -432,6 +436,8 @@ mgu.run({
                 signOn: s.signMode !== 'off', signPlace: s.signPlace || 'oem', signClusterTarget: clTg,
                 signEmpty: s.signEmpty, signShowLabel: label('signShow'),
                 signShowShort: s.signShow === 'cluster' ? 'Đồng hồ' : s.signShow === 'hud' ? 'HUD' : 'Cả hai',
+                signFilterShort: filterShort[s.signAlertFilter] || 'Thông minh',
+                signSourceShort: sourceShort[s.signSource] || 'Tự động',
                 signSizeLabel: label('signSize'),
                 signLimit: sr.limit || sr.vmhudLimit, signDashes: sr.dashes, signReport: sr,
                 signCluster, signMap: signCluster, signHud, signDragging: !!dragSign,
@@ -568,13 +574,19 @@ mgu.run({
             front: cycle('front'),
             toggle: () => settings.set('enabled', settings.get('enabled') === 'off' ? 'on' : 'off'),
             signToggle: () => settings.set('signMode', settings.get('signMode') === 'off' ? 'on' : 'off'),
+            signFilterCycle: cycle('signAlertFilter'),
+            signSourceCycle: cycle('signSource'),
             signShowCycle: cycle('signShow'),
             signEmptyCycle: cycle('signEmpty'),
             signSizeCycle: cycle('signSize'),
             vmcToggle: () => settings.set('vmcMode', settings.get('vmcMode') === 'on' ? 'off' : 'on'),
             vmcViewCycle: cycle('vmcView'),
             // Position tab
-            posModeToggle: () => { posMode = posMode === 'cam' ? 'sign' : 'cam'; test = null; tick(); repaint(); },
+            posModeToggle: () => {
+                const pl = cfg().signPlace;
+                if (!pl || pl === 'oem') { posMode = 'cam'; return; }
+                posMode = posMode === 'cam' ? 'sign' : 'cam'; test = null; tick(); repaint();
+            },
             side: () => { edit = edit === 'left' ? 'right' : 'left'; tick(); repaint(); },
             up: moveCam(0, -UI.STEP), down: moveCam(0, UI.STEP),
             moveLeft: () => moveCam(edit === 'left' ? -UI.STEP : UI.STEP, 0)(),

@@ -212,8 +212,12 @@ function drawSignsAndMirror(cv, G, t, v, act) {
 
     // Right column: Detailed diagnostics & Center-screen mirror status
     const rx = 488;
+    const isPureOem = !v.signPlace || v.signPlace === 'oem';
     cv.text(v.signOn ? 'BIỂN BÁO ĐANG BẬT' : 'BIỂN BÁO ĐANG TẮT', rx, G.TOP + 72, 34, v.signOn ? go : t.dim, { literal: true, font: 'bold', spacing: 1.2 });
-    cv.text('Vùng hiện: ' + (v.signShowLabel || '') + '  ·  Khi trống: ' + (v.signEmpty === 'hide' ? 'Ẩn biển' : 'Hiện --- giống BMW'), rx, G.TOP + 104, 18, t.text, { literal: true, font: 'label' });
+    cv.text(isPureOem
+        ? ('Nguồn: ' + (v.signSourceShort || 'Tự động') + '  ·  Bộ lọc giữa đồng hồ: ' + (v.signFilterShort || 'Thông minh'))
+        : ('Vùng hiện: ' + (v.signShowLabel || '') + '  ·  Khi trống: ' + (v.signEmpty === 'hide' ? 'Ẩn biển' : 'Hiện --- giống BMW')),
+        rx, G.TOP + 104, 18, t.text, { literal: true, font: 'label' });
 
     (sr.lines || []).slice(0, 7).forEach((l, i) => {
         const y = G.TOP + 144 + i * 31;
@@ -225,7 +229,13 @@ function drawSignsAndMirror(cv, G, t, v, act) {
         cv.text(sr.note, rx, G.TOP + 372, 16.5, kindColor(t, sr.noteKind), { literal: true, font: 'label' });
     }
 
-    const specs = [
+    const specs = isPureOem ? [
+        ['Biển báo: ' + (v.signOn ? 'Bật' : 'Tắt'), act.signToggle, v.signOn, 240, v.signOn ? go : red],
+        ['Bộ lọc: ' + (v.signFilterShort || 'Thông minh'), act.signFilterCycle, false, 285],
+        ['Nguồn: ' + (v.signSourceShort || 'Tự động'), act.signSourceCycle, false, 275],
+        ['Chiếu màn giữa: ' + (v.vmcOn ? 'Bật' : 'Tắt'), act.vmcToggle, v.vmcOn, 310, v.vmcOn ? go : null],
+        ['Khung: ' + (v.vmcViewLabel || 'Toàn bản đồ'), act.vmcViewCycle, false, 300],
+    ] : [
         ['Biển báo: ' + (v.signOn ? 'Bật' : 'Tắt'), act.signToggle, v.signOn, 240, v.signOn ? go : red],
         ['Hiện: ' + (v.signShowShort || ''), act.signShowCycle, false, 270],
         ['Trống: ' + (v.signEmpty === 'hide' ? 'Ẩn' : '---'), act.signEmptyCycle, false, 200],
@@ -247,10 +257,13 @@ function drawSignsAndMirror(cv, G, t, v, act) {
 function drawPosition(cv, G, t, v, act) {
     const acc = t.accent2 || '#81c4ff', go = t.go || '#2fd27a';
     const bx = 1094, bw = 138, bh = 48, gap = 14, y0 = G.TOP + 36;
+    const isPureOem = !v.signPlace || v.signPlace === 'oem';
 
-    G.button(cv, t, bx, y0, 444, bh, 'Đối tượng: ' + (v.posMode === 'sign' ? 'Biển tốc độ' : 'Camera gương'), act.posModeToggle || nop, { key: 'pmMode', color: acc, primary: true });
+    if (!isPureOem) {
+        G.button(cv, t, bx, y0, 444, bh, 'Đối tượng: ' + (v.posMode === 'sign' ? 'Biển tốc độ' : 'Camera gương'), act.posModeToggle || nop, { key: 'pmMode', color: acc, primary: true });
+    }
 
-    if (v.posMode === 'sign') {
+    if (!isPureOem && v.posMode === 'sign') {
         const place = v.signPlace || 'oem';
         const isPureOem = place === 'oem';
         const pics = signPics(isPureOem);

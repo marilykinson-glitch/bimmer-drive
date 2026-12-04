@@ -158,6 +158,17 @@ function ok(cond, msg) {
     sh.back();
     ok(sh.group === null && sh.focus === 1, 'Back from group restores top-level focus');
 
+    // Open group 2 ("Biển báo tốc độ"): signWarn is hidden in default OEM mode (6 rows) and shown in map overlay mode (7 rows)
+    sh.focus = 2;
+    sh.choose();
+    const oemSignRows = sh.rows().length;
+    mockSettings.set('signPlace', 'map');
+    const mapSignRows = sh.rows().length;
+    ok(sh.group === 'Biển báo tốc độ' && oemSignRows === 6 && mapSignRows === 7,
+        'Speed sign group hides overlay-only signWarn in OEM mode (6 rows) and shows it in map mode (7 rows)');
+    mockSettings.set('signPlace', 'oem');
+    sh.back();
+
     // Open group 3 ("Tương thích phần cứng camera"): switching mode='single' hides mosaic-only pairSwap/quadLeft/quadRight
     sh.focus = 3;
     sh.choose();
@@ -171,6 +182,42 @@ function ok(cond, msg) {
     const rec = new Recorder(UI.W, UI.H);
     const targets = sh.draw(rec, themes.theme('m_tricolour'));
     ok(Array.isArray(targets) && targets.length > 0, 'GPU Settings sheet renders cleanly with touch targets');
+
+    // Streamlined Tab 1 (Biển báo & AA) & Tab 2 (Vị trí) in OEM vs map overlay mode
+    const drawWithSpy = (vState) => {
+        const btns = [];
+        const spyG = Object.assign({}, G, {
+            button: (cv, th, x, y, w, h, lbl, fn, opts) => {
+                btns.push({ lbl, key: opts && opts.key });
+                return G.button(cv, th, x, y, w, h, lbl, fn, opts);
+            },
+        });
+        UI.draw(new Recorder(UI.W, UI.H), spyG, themes.theme('m_tricolour'), vState, {});
+        return btns;
+    };
+    const tab1OemBtns = drawWithSpy({
+        page: 1, signOn: true, signPlace: 'oem', signFilterShort: 'Thông minh', signSourceShort: 'Tự động',
+        vmcOn: false, vmcViewLabel: 'Toàn bản đồ', signReport: { limit: 60, lines: [] },
+    });
+    const tab1MapBtns = drawWithSpy({
+        page: 1, signOn: true, signPlace: 'map', signShowShort: 'Cả hai', signEmpty: 'dashes',
+        vmcOn: false, vmcViewLabel: 'Toàn bản đồ', signReport: { limit: 60, lines: [] },
+    });
+    ok(tab1OemBtns.some((b) => b.lbl === 'Bộ lọc: Thông minh') && tab1OemBtns.some((b) => b.lbl === 'Nguồn: Tự động')
+        && !tab1OemBtns.some((b) => b.lbl.indexOf('Trống:') === 0)
+        && tab1MapBtns.some((b) => b.lbl.indexOf('Hiện:') === 0) && tab1MapBtns.some((b) => b.lbl.indexOf('Trống:') === 0),
+        'Tab 1 replaces obsolete Hiện/Trống buttons with Bộ lọc/Nguồn shortcuts in OEM mode');
+
+    const tab2OemBtns = drawWithSpy({
+        page: 2, posMode: 'sign', edit: 'left', signPlace: 'oem', round: true, discs: { left: { x: 100, y: 100, w: 200, h: 200 } },
+    });
+    const tab2MapBtns = drawWithSpy({
+        page: 2, posMode: 'sign', edit: 'left', signPlace: 'map', signCluster: { x: 200, y: 36, size: 128, w: 1088, h: 480 },
+        signHud: { x: 88, y: 180, size: 80, w: 800, h: 480 },
+    });
+    ok(!tab2OemBtns.some((b) => b.key === 'pmMode') && tab2OemBtns.some((b) => b.key === 'xcSide')
+        && tab2MapBtns.some((b) => b.key === 'pmMode'),
+        'Tab 2 hides obsolete Đối tượng: Biển tốc độ toggle in OEM mode and goes straight to mirror camera placement');
 }
 
 /* ---- 3. Signs & Navigation Unified Parsers + `signSource` Priority Modes ---- */
@@ -1100,9 +1147,9 @@ setInterval(() => {
             vmhud: { connected: true, transport: 'usb', at: new Date(tNow).toISOString(), ago_ms: 100, alert_filtered: { label: 'Cấm dừng - Cấm đỗ', reason: 'non_essential' } },
             camera: {}, bmwmap: {}, shown: [], vmc: {},
         }, { signMode: 'on', signEmpty: 'dashes' });
-        ok(appManifest.version === '1.3.11' && filterSetting && filterSetting.default === 'essential'
+        ok(appManifest.version === '1.3.12' && filterSetting && filterSetting.default === 'essential'
             && filterRep.lines.some((l) => l.text.indexOf('Đã lọc gọn: Cấm dừng - Cấm đỗ') === 0),
-            'apps/bimmer_drive/app.json v1.3.11 includes signAlertFilter=essential and signReport logs filtered alerts');
+            'apps/bimmer_drive/app.json v1.3.12 includes signAlertFilter=essential and signReport logs filtered alerts');
         BD.vmhud.navAlert = { kind: 'toll_etc', ignored: false, dist: 310, text: 'Trạm thu phí ETC', at: tNow - 10000 };
         const dExpired = BD.decideSigns(ctrlOemPlus, null, false, tNow);
         ok(dExpired.alert === null && dExpired.panelAlert.visible === false && dExpired.mapAlert.visible === false && dExpired.hudAlert.visible === false,
