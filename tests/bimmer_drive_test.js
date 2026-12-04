@@ -307,7 +307,11 @@ function ok(cond, msg) {
 
     // Camera ahead from the USB bridge: native OEM mode suppresses panel/hud layers and emits oemInject payloads instead
     Object.assign(BD.vmhud, { transport: 'usb', connected: true, model: 'H1N', at: now, limit: 50, next: 60, nextDist: 420, alert: { type: 1, dist: 347, speed: 60 } });
-    const dAl = BD.decideSigns(mkCtrl('vietmap', 'oem'), null, false, now);
+    ok(BD.decideSigns(mkCtrl('vietmap', 'oem'), null, false, now).alert === null,
+        'decideSigns essential filter suppresses speed-60 camera while cruising at 40 km/h');
+    const cFastOem = mkCtrl('vietmap', 'oem');
+    cFastOem.appSpeed = 55;
+    const dAl = BD.decideSigns(cFastOem, null, false, now);
     ok(dAl.alert
         && dAl.panel.visible === false && dAl.panelAlert.visible === false
         && dAl.hud.visible === false && dAl.hudAlert.visible === false
@@ -315,7 +319,9 @@ function ok(cond, msg) {
         && dAl.oemInject.alert && dAl.oemInject.alert.dist === 347 && dAl.oemInject.alert.speed === 60,
         'decideSigns native OEM mode suppresses panel/hud overlays and populates oemInject (0xb51d + 0xfb35)');
     // Classic map-mode places map/mapAlert and gates visibility on woc.map / woc.hud
-    const dAlMap = BD.decideSigns(mkCtrl('vietmap', 'map'), null, false, now);
+    const cFastMap = mkCtrl('vietmap', 'map');
+    cFastMap.appSpeed = 55;
+    const dAlMap = BD.decideSigns(cFastMap, null, false, now);
     ok(dAlMap.map.visible === false && dAlMap.hud.visible === false
         && Math.abs(dAlMap.mapAlert.x - dAlMap.map.x) >= dAlMap.map.size
         && Math.abs(dAlMap.hudAlert.x - dAlMap.hud.x) >= dAlMap.hud.size
@@ -638,7 +644,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.10' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.10 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.11' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.11 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -646,7 +652,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.10', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.11', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -857,6 +863,42 @@ setInterval(() => {
         ok(keepSpd && keepSpd.speed === 60, 'mergeAlerts never suppresses an explicit speed-camera tuple');
     }
 
+    // filterAlert: essential (smart), cameras, all, and off
+    {
+        const noPark = { type: 1, dist: 200, speed: null, kind: 'no_park_stop' };
+        const toll = { type: 1, dist: 300, speed: null, kind: 'toll_etc' };
+        const rest = { type: 1, dist: 400, speed: null, kind: 'rest_area' };
+        const spdCam = { type: 1, dist: 220, speed: 60, kind: 'speed' };
+        const penCam = { type: 1, dist: 220, speed: null, kind: 'penalty' };
+        const redCam = { type: 1, dist: 180, speed: null, kind: 'traffic' };
+        const resIn = { type: 1, dist: 240, speed: null, kind: 'res_in' };
+        const warnOnly = { type: 1, dist: 150, speed: null };
+
+        ok(VH.filterAlert(noPark, { mode: 'essential', speedKmh: 40, limit: 50 }).filtered === true
+            && VH.filterAlert(noPark, { mode: 'essential', speedKmh: 40, limit: 50 }).reason === 'non_essential'
+            && VH.filterAlert(rest, { mode: 'essential', speedKmh: 80, limit: 100 }).reason === 'non_essential'
+            && VH.filterAlert(toll, { mode: 'essential', speedKmh: 70, limit: 80 }).reason === 'non_essential',
+            'filterAlert (essential) drops no_park, rest_area, and toll clutter');
+        ok(VH.filterAlert(spdCam, { mode: 'essential', speedKmh: 45, limit: 60 }).reason === 'under_speed'
+            && VH.filterAlert(spdCam, { mode: 'essential', speedKmh: 55, limit: 60 }).filtered === false
+            && VH.filterAlert(spdCam, { mode: 'essential', speedKmh: null, limit: 60 }).filtered === false
+            && VH.filterAlert(penCam, { mode: 'essential', speedKmh: 30, limit: 60 }).filtered === false
+            && VH.filterAlert(redCam, { mode: 'essential', speedKmh: 0, limit: 50 }).filtered === false
+            && VH.filterAlert(resIn, { mode: 'essential', speedKmh: 30, limit: 50 }).filtered === false,
+            'filterAlert (essential) suppresses speed camera >=10 km/h below limit while keeping penalty/red-light/residential alerts');
+        ok(VH.filterAlert(penCam, { mode: 'cameras' }).filtered === false
+            && VH.filterAlert(spdCam, { mode: 'cameras', speedKmh: 20, limit: 60 }).filtered === false
+            && VH.filterAlert(resIn, { mode: 'cameras' }).reason === 'non_camera'
+            && VH.filterAlert(warnOnly, { mode: 'cameras' }).reason === 'non_camera',
+            'filterAlert (cameras) keeps all camera types regardless of speed and hides non-camera signs');
+        ok(VH.filterAlert(noPark, { mode: 'all' }).filtered === false
+            && VH.filterAlert(toll, { mode: 'all' }).filtered === false,
+            'filterAlert (all) shows every VietMap alert');
+        ok(VH.filterAlert(penCam, { mode: 'off' }).reason === 'off'
+            && VH.filterAlert(null, { mode: 'essential' }).alert === null,
+            'filterAlert (off) suppresses every center card cleanly');
+    }
+
     // All 35 baked icons render crisply for both cluster (no pill) and HUD (with/without metres)
     {
         ok(VH.ALERT_KINDS.length === 35, 'ALERT_KINDS contains all 35 authentic VietMap Live alert variants');
@@ -912,7 +954,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.10'
+    ok(comp.version === '1.3.11'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -928,7 +970,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.10 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.11 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1003,20 +1045,25 @@ setInterval(() => {
         BD.vmhud.at = tNow;
         BD.vmhud.alert = { type: 1, dist: 200, speed: 60 };
         BD.vmhud.navAlert = null;
-        const dOemLive = BD.decideSigns(ctrlOnly, null, false, tNow);
+        const dSpdUnder = BD.decideSigns(ctrlOnly, null, false, tNow);
+        ok(dSpdUnder.alert === null && dSpdUnder.alertFiltered && dSpdUnder.alertFiltered.reason === 'under_speed'
+            && dSpdUnder.oemInject.alert === null,
+            'decideSigns smart filter hides speed-60 camera while cruising at 40 km/h under essential default');
+        const ctrlOnlyFast = Object.assign({}, ctrlOnly, { appSpeed: 55 });
+        const dOemLive = BD.decideSigns(ctrlOnlyFast, null, false, tNow);
         ok(dOemLive.panel.visible === false && dOemLive.map.visible === false && dOemLive.hud.visible === false
             && dOemLive.panelAlert.visible === false && dOemLive.hudAlert.visible === false
             && dOemLive.oemInject.active === true && dOemLive.oemInject.sliLimit === 60
             && dOemLive.oemInject.country === 'de'
             && dOemLive.oemInject.alert && dOemLive.oemInject.alert.kind === 'speed' && dOemLive.oemInject.alert.dist === 200,
             'Native OEM mode injects SLI, DE TLA country & alert via SOME/IP without opening panel or hud overlays');
-        const ctrlCountryOff = Object.assign({}, ctrlOnly, { signDesired: Object.assign({}, ctrlOnly.signDesired, { tlaCountry: 'off' }) });
+        const ctrlCountryOff = Object.assign({}, ctrlOnlyFast, { signDesired: Object.assign({}, ctrlOnlyFast.signDesired, { tlaCountry: 'off' }) });
         ok(BD.decideSigns(ctrlCountryOff, null, false, tNow).oemInject.country === null,
             'decideSigns sets oemInject.country=null when tlaCountry=off');
         // oem_plus shows full-color alerts on WOC map/hud when WOC is active, while NEVER touching panel
         try { fs.mkdirSync(wocRun); } catch (e) {}
         fs.writeFileSync(path.join(wocRun, 'status.json'), JSON.stringify({ state: 'showing', cluster: 1, hud: 1, hud_state: 'showing', hud_width_pct: 60 }));
-        const ctrlOemPlus = Object.assign({}, ctrlOnly, { signDesired: Object.assign({}, ctrlOnly.signDesired, { place: 'oem_plus' }) });
+        const ctrlOemPlus = Object.assign({}, ctrlOnlyFast, { signDesired: Object.assign({}, ctrlOnlyFast.signDesired, { place: 'oem_plus' }) });
         const dFrontOemPlus = BD.decideSigns(ctrlOemPlus, { shown: 1, view: 'front', layer: 'shown', target: 'panel' }, true, tNow);
         const ctrlFrontOffPlus = Object.assign({}, ctrlOemPlus, { signDesired: Object.assign({}, ctrlOemPlus.signDesired, { frontcam: false }) });
         const dFrontOff = BD.decideSigns(ctrlFrontOffPlus, { shown: 1, view: 'front', layer: 'shown', target: 'map' }, true, tNow);
@@ -1025,7 +1072,7 @@ setInterval(() => {
             && dFrontOn.map.visible === true && dFrontOn.mapAlert.visible === true
             && dFrontOff.map.visible === false && dFrontOff.mapAlert.visible === true && dFrontOff.hudAlert.visible === true,
             'oem_plus keeps panel off and shows map/hud alerts on WOC + front cam map');
-        // Non-camera navAlert (e.g. residential area) & toll alerts in oem_plus + oemInject
+        // Non-camera navAlert (e.g. residential area) & toll alerts under essential vs all vs off in oem_plus + oemInject
         BD.vmhud.alert = null;
         BD.vmhud.navAlert = { kind: 'res_in', ignored: false, dist: 240, text: 'Sắp Vào K. Dân cư', at: tNow };
         const dRes = BD.decideSigns(ctrlOemPlus, null, false, tNow);
@@ -1034,9 +1081,28 @@ setInterval(() => {
             'decideSigns renders standalone cmd 0x40 residential alert on oem_plus map/HUD and oemInject');
         BD.vmhud.alert = null;
         BD.vmhud.navAlert = { kind: 'toll_etc', ignored: false, dist: 310, text: 'Trạm thu phí ETC', at: tNow };
-        const dToll = BD.decideSigns(ctrlOemPlus, null, false, tNow);
+        const dTollFiltered = BD.decideSigns(ctrlOemPlus, null, false, tNow);
+        ok(dTollFiltered.alert === null && dTollFiltered.alertFiltered && dTollFiltered.alertFiltered.reason === 'non_essential'
+            && dTollFiltered.oemInject.alert === null && dTollFiltered.hudAlert.visible === false,
+            'decideSigns suppresses non-essential toll_etc clutter under essential mode');
+        const ctrlOemPlusAll = Object.assign({}, ctrlOemPlus, { signDesired: Object.assign({}, ctrlOemPlus.signDesired, { alertFilter: 'all' }) });
+        const dToll = BD.decideSigns(ctrlOemPlusAll, null, false, tNow);
         ok(dToll.hudAlert.kind === 'toll_etc' && dToll.hudAlert.metres === 310 && dToll.mapAlert.kind === 'toll_etc' && dToll.mapAlert.visible === true,
-            'decideSigns renders ETC toll alert cleanly in oem_plus without touching panel');
+            'decideSigns renders ETC toll alert cleanly in oem_plus when alertFilter=all without touching panel');
+        const ctrlOemPlusOff = Object.assign({}, ctrlOemPlus, { signDesired: Object.assign({}, ctrlOemPlus.signDesired, { alertFilter: 'off' }) });
+        BD.vmhud.navAlert = { kind: 'penalty', ignored: false, dist: 200, text: 'Camera phạt nguội', at: tNow };
+        const dAlertOff = BD.decideSigns(ctrlOemPlusOff, null, false, tNow);
+        ok(dAlertOff.alert === null && dAlertOff.oemInject.alert === null && dAlertOff.hudAlert.visible === false,
+            'decideSigns suppresses all center cards (including penalty) when alertFilter=off');
+        const appManifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../apps/bimmer_drive/app.json'), 'utf8'));
+        const filterSetting = appManifest.settings.find((x) => x.key === 'signAlertFilter');
+        const filterRep = L.signReport({
+            vmhud: { connected: true, transport: 'usb', at: new Date(tNow).toISOString(), ago_ms: 100, alert_filtered: { label: 'Cấm dừng - Cấm đỗ', reason: 'non_essential' } },
+            camera: {}, bmwmap: {}, shown: [], vmc: {},
+        }, { signMode: 'on', signEmpty: 'dashes' });
+        ok(appManifest.version === '1.3.11' && filterSetting && filterSetting.default === 'essential'
+            && filterRep.lines.some((l) => l.text.indexOf('Đã lọc gọn: Cấm dừng - Cấm đỗ') === 0),
+            'apps/bimmer_drive/app.json v1.3.11 includes signAlertFilter=essential and signReport logs filtered alerts');
         BD.vmhud.navAlert = { kind: 'toll_etc', ignored: false, dist: 310, text: 'Trạm thu phí ETC', at: tNow - 10000 };
         const dExpired = BD.decideSigns(ctrlOemPlus, null, false, tNow);
         ok(dExpired.alert === null && dExpired.panelAlert.visible === false && dExpired.mapAlert.visible === false && dExpired.hudAlert.visible === false,

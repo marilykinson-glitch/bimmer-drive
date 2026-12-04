@@ -108,6 +108,13 @@ const ALERT_LABELS = {
     tunnel: 'Đường hầm',
 };
 const ALERT_KINDS = Object.keys(ALERT_LABELS);
+const ALERT_FILTER_MODES = ['essential', 'cameras', 'all', 'off'];
+const CAMERA_ALERT_KINDS = { penalty: 1, traffic: 1, speed: 1, checkpoint: 1, ai: 1 };
+const NON_ESSENTIAL_ALERT_KINDS = {
+    no_park_stop: 1, no_park_odd: 1, no_park_even: 1, no_park: 1,
+    rest_area: 1, stop_lane: 1, toll: 1, toll_etc: 1,
+};
+const SPEED_CAM_UNDER_MARGIN_KMH = 10;
 
 /* Longest/most-specific patterns first so compound signs always win over single ones. */
 const NAV_ALERT_RULES = [
@@ -291,6 +298,35 @@ function alertHint(alert) {
     if (alert.speed) return 'Camera tốc độ ' + alert.speed;
     if (alert.type === 1) return 'Cảnh báo phía trước';
     return 'Cảnh báo loại ' + alert.type;
+}
+
+/**
+ * Filter VietMap alerts according to user preference (`essential`, `cameras`, `all`, `off`)
+ * so low-priority urban signs and pure speed cameras well below current speed do not spam the cluster.
+ */
+function filterAlert(alert, opts) {
+    const o = opts || {};
+    const mode = ALERT_FILTER_MODES.indexOf(o.mode) >= 0 ? o.mode : 'essential';
+    if (!alert) return { alert: null, filtered: false, reason: null };
+    if (mode === 'off') return { alert: null, filtered: true, reason: 'off' };
+    if (mode === 'all') return { alert, filtered: false, reason: null };
+    const kind = alertKind(alert);
+    if (mode === 'cameras') {
+        if (kind && CAMERA_ALERT_KINDS[kind]) return { alert, filtered: false, reason: null };
+        return { alert: null, filtered: true, reason: 'non_camera' };
+    }
+    if (kind && NON_ESSENTIAL_ALERT_KINDS[kind]) {
+        return { alert: null, filtered: true, reason: 'non_essential' };
+    }
+    if (kind === 'speed' || kind === 'checkpoint') {
+        const hasSpd = o.speedKmh !== null && o.speedKmh !== undefined && o.speedKmh !== '';
+        const spd = hasSpd ? Number(o.speedKmh) : NaN;
+        const refLim = Number(alert.speed || o.limit);
+        if (Number.isFinite(spd) && spd >= 0 && Number.isFinite(refLim) && refLim >= 20 && spd <= refLim - SPEED_CAM_UNDER_MARGIN_KMH) {
+            return { alert: null, filtered: true, reason: 'under_speed' };
+        }
+    }
+    return { alert, filtered: false, reason: null };
 }
 
 /** the old table of guessed type names is gone: the type of the tuple that carries the sign says nothing about a camera */
@@ -767,6 +803,11 @@ module.exports = {
     ADV_NAME,
     ALERT_KINDS,
     ALERT_LABELS,
+    ALERT_FILTER_MODES,
+    CAMERA_ALERT_KINDS,
+    NON_ESSENTIAL_ALERT_KINDS,
+    SPEED_CAM_UNDER_MARGIN_KMH,
+    filterAlert,
     createRawFilter,
     parseNavFrame,
     parseNavTailChunk,

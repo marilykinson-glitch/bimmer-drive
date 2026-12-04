@@ -547,6 +547,11 @@ function signReport(st, s) {
         if (nextVal) parts.push('sắp tới ' + nextVal);
         if (hintVal) parts.push(hintVal);
         lines.push({ text: 'Cảnh báo VietMap: ' + parts.join(' · '), kind: 'go' });
+    } else if (vhFresh && vh.connected && vh.alert_filtered && vh.alert_filtered.label) {
+        lines.push({
+            text: 'Đã lọc gọn: ' + vh.alert_filtered.label + (vh.alert_filtered.reason === 'under_speed' ? ' (đang chạy chậm)' : ''),
+            kind: 'dim',
+        });
     }
     const shown = st.shown || [];
     const oem = st.oem || null;

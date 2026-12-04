@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.10';
+const VERSION = '1.3.11';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -91,7 +91,7 @@ const PREVIEW_LIMIT = 60;
 const SIGN_DEFAULTS = {
     mode: 'on', place: 'oem', show: 'both', side: 'right', hudSide: 'left', size: 'medium',
     source: 'auto', warn: '5', camera: 'on', probe: 'off', bmwmap: 'on',
-    empty: 'dashes', frontcam: 'on', minLimit: '10', tlaCountry: 'de',
+    empty: 'dashes', frontcam: 'on', minLimit: '10', tlaCountry: 'de', alertFilter: 'essential',
 };
 const WARN_MAP = { off: null, '0': 0, '5': 5, '10': 10 };
 
@@ -570,7 +570,7 @@ function arLine(ar, nav, now, dataDir) {
 const vmhud = {
     transport: null, connected: false, model: null, at: 0,
     limit: null, next: null, nextDist: null, camType: null, camDist: null, hint: null, alert: null, navAlert: null,
-    roadName: null, lastNavLogKey: '', alertLastDist: null,
+    roadName: null, lastNavLogKey: '', lastFilterLogKey: '', alertLastDist: null,
     packets: 0, bleState: 'off', bleAdapter: null, bleError: null, bleDetail: null, usbDev: null,
 };
 
@@ -914,7 +914,7 @@ function readControlState(app, now) {
         mode: saved.signMode, place: saved.signPlace, show: saved.signShow, empty: saved.signEmpty, frontcam: saved.signFrontcam,
         side: saved.signSide, hudSide: saved.signHudSide, size: saved.signSize, source: saved.signSource,
         camera: saved.signCamera, bmwmap: saved.signBmwMap, minLimit: saved.signMinLimit,
-        warn: saved.signWarn, probe: saved.signProbe, tlaCountry: saved.tlaCountry,
+        warn: saved.signWarn, probe: saved.signProbe, tlaCountry: saved.tlaCountry, alertFilter: saved.signAlertFilter,
         panelX: saved.signPanelX, panelY: saved.signPanelY,
         mapX: saved.signMapX, mapY: saved.signMapY,
         oemHudX: saved.signOemHudX, oemHudY: saved.signOemHudY,
@@ -949,6 +949,7 @@ function readControlState(app, now) {
         frontcam: sv.frontcam !== 'off',
         minLimit: Number(sv.minLimit) === 5 ? 5 : 10,
         tlaCountry: sv.tlaCountry === 'off' ? 'off' : sv.tlaCountry === 'us' ? 'us' : 'de',
+        alertFilter: vmHud.ALERT_FILTER_MODES.indexOf(sv.alertFilter) >= 0 ? sv.alertFilter : 'essential',
         warn: Object.prototype.hasOwnProperty.call(WARN_MAP, String(sv.warn)) ? WARN_MAP[String(sv.warn)] : 5,
         panelPos: pos('panelX', 'panelY'),
         mapPos: pos('mapX', 'mapY'),
@@ -1071,9 +1072,17 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
     const panel = Object.assign({ visible: !isOemNative && showOk && wantMap && onPanel, guide: 1 }, g.panel);
     const hud = Object.assign({ visible: !isOemNative && showOk && wantHud && woc.hud, guide: guideHold }, g.hud);
 
-    /* camera & road alerts (VietMap HUD cmd 0x01 refined by latched cmd 0x40) */
+    /* camera & road alerts (VietMap HUD cmd 0x01 refined by latched cmd 0x40, then smart-filtered) */
     const freshNav = freshNavAlert(now);
-    const alert = d.on && vmhudFresh && vmhud.connected && !placing ? vmHud.mergeAlerts(vmhud.alert, freshNav) : null;
+    const rawAlert = d.on && vmhudFresh && vmhud.connected && !placing ? vmHud.mergeAlerts(vmhud.alert, freshNav) : null;
+    const filterRes = vmHud.filterAlert(rawAlert, { mode: d.alertFilter, speedKmh: spd, limit: vmhudLimit || limit });
+    const alert = filterRes.alert;
+    const alertFiltered = filterRes.filtered ? {
+        kind: vmHud.alertKind(rawAlert),
+        label: vmHud.alertHint(rawAlert),
+        dist: rawAlert && rawAlert.dist ? rawAlert.dist : null,
+        reason: filterRes.reason,
+    } : null;
     const alertOk = renderer.installed !== false && !!alert;
     const alertKind = alert ? vmHud.alertKind(alert) : null;
     const mapAlert = Object.assign({
@@ -1114,7 +1123,7 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
         sliLimit: vmSliLimit,
         sliNext: vmSliLimit && vmhudFresh && vmhud.next ? vmhud.next : null,
         sliNextDist: vmSliLimit && vmhudFresh && vmhud.nextDist ? vmhud.nextDist : null,
-        alert: (isOemNative && d.on && !placing && alert) ? {
+        alert: (d.alertFilter === 'off') ? null : ((isOemNative && d.on && !placing && alert) ? {
             kind: alertKind || 'camera',
             label: vmHud.alertHint(alert) || 'Camera phía trước',
             dist: alert.dist || null,
@@ -1124,7 +1133,7 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
             label: tlLabel(tlFresh.color),
             dist: tlFresh.dist,
             speed: null,
-        } : null),
+        } : null)),
         speedKmh: spd,
         country: d.tlaCountry === 'off' ? null : (d.tlaCountry === 'us' ? 'us' : 'de'),
     };
@@ -1145,7 +1154,7 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
 
     return {
         d, woc, frontCamShown, frontTarget, placing, speed: spd, over, source, limit, symbol, map, panel, hud, why,
-        alert, mapAlert, panelAlert, hudAlert, oemInject,
+        alert, alertFiltered, mapAlert, panelAlert, hudAlert, oemInject,
         hudW: g.hudW, hudH: g.hudH, hudSeen: g.hudSeen,
     };
 }
@@ -1335,6 +1344,15 @@ function run() {
         const vmc = mirror.update(ctrl.vmcDesired.on, ctrl.vmcDesired.view, now);
         const nativeFresh = !!(child && native && now - nativeAt < 3000);
         const s = decideSigns(ctrl, nativeFresh ? native : null, nativeFresh, now);
+        if (s.alertFiltered) {
+            const fk = String(s.alertFiltered.kind || '') + '|' + String(s.alertFiltered.reason || '');
+            if (fk !== vmhud.lastFilterLogKey) {
+                vmhud.lastFilterLogKey = fk;
+                log('vm-hud filter: skipped "' + (s.alertFiltered.label || s.alertFiltered.kind || 'alert') + '" (' + s.alertFiltered.reason + ')');
+            }
+        } else {
+            vmhud.lastFilterLogKey = '';
+        }
         if (CFG.camera) manageProbe(s.d.probe, now);
         applyLayers({ symbol: s.symbol, map: s.map, panel: s.panel, hud: s.hud, warn: s.over, mapAlert: s.mapAlert, panelAlert: s.panelAlert, hudAlert: s.hudAlert });
 
@@ -1349,7 +1367,9 @@ function run() {
 
         const statusKey = JSON.stringify([
             sentView, fps, nativeFresh ? native.shown : 0, nativeFresh ? native.layer : '', nativeFresh ? native.aux_shown : 0,
-            lastSignSummary, s.over, s.source, s.d.place, vmhud.connected, vmhud.limit, s.hudAlert.metres,
+            lastSignSummary, s.over, s.source, s.d.place, s.d.alertFilter,
+            s.alertFiltered ? (s.alertFiltered.kind + ':' + s.alertFiltered.reason) : null,
+            vmhud.connected, vmhud.limit, s.hudAlert.metres,
             s.panelAlert.kind, s.panelAlert.visible, s.mapAlert.kind, s.mapAlert.visible, s.hudAlert.visible,
             vmhud.bleState, vmhud.bleDetail, vmhud.usbDev,
             vmc.on, vmc.running, vmc.error, navInfo.state, navInfo.last,
@@ -1387,6 +1407,7 @@ function run() {
                 ago_ms: vmhud.at ? now - vmhud.at : null,
                 limit: vmhud.limit,
                 alert: s.alert,
+                alert_filtered: s.alertFiltered,
                 nav_alert: vmhud.navAlert,
                 alert_shown: [(s.mapAlert.visible || s.panelAlert.visible) ? 'map' : null, s.hudAlert.visible ? 'hud' : null].filter(Boolean),
                 next: vmhud.next,
@@ -1674,7 +1695,7 @@ module.exports = {
         Object.assign(vmhud, {
             transport: null, connected: false, model: null, at: 0,
             limit: null, next: null, nextDist: null, camType: null, camDist: null, hint: null, alert: null, navAlert: null,
-            roadName: null, lastNavLogKey: '', alertLastDist: null,
+            roadName: null, lastNavLogKey: '', lastFilterLogKey: '', alertLastDist: null,
             packets: 0, bleState: 'off', bleAdapter: null, bleError: null, bleDetail: null, usbDev: null,
         });
     },
