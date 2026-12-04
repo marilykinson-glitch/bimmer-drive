@@ -627,7 +627,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.8' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.8 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.9' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.9 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -635,7 +635,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.8', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.9', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -668,23 +668,24 @@ setInterval(() => {
     ok(sc1.limit === 50 && sc1.alert && sc1.alert.type === 1 && sc1.alert.dist === 347 && sc1.alert.speed === 60, 'splitCams: a camera 347 m ahead is the alert, the sign stays 50');
     const sc2 = VH.splitCams([[2, 800, 0], [3, 120, 0], [0, 100, 80], 'x', [0, 5]]);
     ok(sc2.limit === 80 && sc2.alert.type === 3 && sc2.alert.dist === 120 && sc2.alert.speed === null, 'splitCams: nearest camera wins, bad tuples are skipped');
-    // names come from what was seen on the road (2026-11-29): type 1 without a speed = surveillance camera; nothing ahead = no hint
-    ok(VH.alertHint({ type: 1, dist: 397, speed: null }) === 'Camera giám sát' && VH.alertHint({ type: 1, dist: 200, speed: 60 }) === 'Camera tốc độ 60', 'alertHint: type 1 is a surveillance camera, a tuple with a speed is a speed camera');
+    // Unknown type=1 alert without cmd 0x40 falls back to neutral warning (never guessing 'Camera phạt nguội')
+    ok(VH.alertHint({ type: 1, dist: 397, speed: null }) === 'Cảnh báo phía trước' && VH.alertHint({ type: 1, dist: 200, speed: 60 }) === 'Camera tốc độ 60', 'alertHint: type 1 without cmd 0x40 uses neutral warning, tuple with speed uses speed camera');
     ok(VH.alertHint(null) === null && VH.alertHint({ type: 3, dist: 50, speed: null }) === 'Cảnh báo loại 3' && VH.camTypeHint(1) === null, 'alertHint: no alert gives no hint, unseen types are named by number');
     ok(VH.alertHint(VH.splitCams([[1, 34464, 0], [0, 100, 60]]).alert) === null, 'alertHint: "nothing ahead" (34464) is not called a camera');
-    ok(VH.alertKind({ type: 1, dist: 200, speed: null }) === 'penalty'
+    ok(VH.alertKind({ type: 1, dist: 200, speed: null }) === 'warning'
         && VH.alertKind({ type: 1, dist: 200, speed: 60 }) === 'speed'
+        && VH.alertKind({ type: 1, dist: 200, speed: null, kind: 'penalty' }) === 'penalty'
         && VH.alertKind({ type: 1, dist: 200, speed: null, kind: 'traffic' }) === 'traffic'
         && VH.alertKind({ type: 1, dist: 200, speed: null, kind: 'ai' }) === 'ai'
         && VH.alertKind(null) === null,
-        'alertKind maps camera alerts cleanly across penalty, traffic, speed, ai, and null');
+        'alertKind defaults unknown type=1 to neutral warning while keeping explicit penalty, traffic, speed, ai, and null');
     ok(VH.alertHint({ type: 1, dist: 200, speed: null, kind: 'traffic' }) === 'Camera giám sát'
         && VH.alertHint({ type: 1, dist: 200, speed: null, kind: 'penalty' }) === 'Camera phạt nguội'
         && VH.alertHint({ type: 1, dist: 200, speed: null, kind: 'ai' }) === 'Camera AI',
         'alertHint uses Vietnamese labels when kind is explicit');
     {
         const drive = VH.splitCams([[1, 0x018d, 0], [0, 100, 60]]);
-        ok(drive.limit === 60 && drive.alert.dist === 397 && drive.alert.speed === null && VH.alertHint(drive.alert) === 'Camera giám sát', 'splitCams: the frame seen while driving (01018d00 0000643c) is sign 60 + a camera in 397 m');
+        ok(drive.limit === 60 && drive.alert.dist === 397 && drive.alert.speed === null && VH.alertHint(drive.alert) === 'Cảnh báo phía trước', 'splitCams: the frame seen while driving (01018d00 0000643c) is sign 60 + a 397 m neutral warning before cmd 0x40');
     }
     ok(VH.splitCams(undefined).known === false && VH.splitCams([]).limit === null, 'splitCams: an old bridge without cams is told apart from an empty list');
     ok(BD.alertMetres(347) === 350 && BD.alertMetres(4) === 10 && BD.alertMetres(1234) === 1250 && BD.alertMetres(0) === null, 'alertMetres rounds to 10 m below 1 km and 50 m above');
@@ -711,17 +712,31 @@ setInterval(() => {
         ok(pxHudPen[pillO + 3] === 255 && hasRedPill && hasWhiteDigit, 'HUD drawAlert draws crisp red distance pill with white digits');
     }
 
-    // parseNavFrame (cmd 0x40) on real captured 89-byte Android BLE frame
+    // parseNavFrame (cmd 0x40) on real captured 89-byte Android BLE frame and embedded-image frame
     {
         const realNavHex = 'a55a37c3000000516b1021ce40fe0000000101000000be1754e1bb916320c491e1bb99207469e1babf70207468656f174e677579e1bb856e204cc6b0c6a16e672042e1bab16e67000000000000000000008e0539a5c79dd35c';
         const nav = VH.parseNavFrame(Buffer.from(realNavHex, 'hex'));
-        ok(nav && nav.dir === 254 && nav.dist === 190
+        ok(nav && nav.dir === 254 && nav.dist === 190 && nav.imgLen === 1
             && nav.nextRoad === 'Tốc độ tiếp theo' && nav.currentRoad === 'Nguyễn Lương Bằng',
             'parseNavFrame decodes real captured 89-byte Android BLE cmd 0x40 frame');
         ok(VH.parseNavFrame(Buffer.from(realNavHex.slice(0, 60), 'hex')) === null,
             'parseNavFrame rejects truncated cmd 0x40 frames');
-        const withImg = VH.buildC3Frame(0x40, Buffer.from([254, 0, 0, 0, 10, 0, 0, 0, 0, 0, 100]));
-        ok(VH.parseNavFrame(withImg) === null, 'parseNavFrame ignores frames with embedded image payload');
+        const nextB = Buffer.from('Vào khu dân cư', 'utf8');
+        const curB = Buffer.from('Đường Số 1C', 'utf8');
+        const distB = Buffer.alloc(4);
+        distB.writeUInt32BE(280, 0);
+        const hdr = Buffer.from([254, 0, 0, 0, 10]);
+        const fakeImg = Buffer.alloc(10, 0xAB);
+        const bodyWithImg = Buffer.concat([hdr, fakeImg, distB, Buffer.from([nextB.length]), nextB, Buffer.from([curB.length]), curB]);
+        const withImg = VH.buildC3Frame(0x40, bodyWithImg);
+        const parsedImg = VH.parseNavFrame(withImg);
+        ok(parsedImg && parsedImg.imgLen === 10 && parsedImg.dist === 280
+            && parsedImg.nextRoad === 'Vào khu dân cư' && parsedImg.currentRoad === 'Đường Số 1C',
+            'parseNavFrame extracts nextRoad and currentRoad even when cmd 0x40 embeds an image payload');
+        const rf = VH.createRawFilter({ repeatMs: 30000 });
+        const rawLine = rf({ t: 'raw', dir: 'rx', hex: realNavHex }, 100000);
+        ok(typeof rawLine === 'string' && rawLine.indexOf('rx 40 img=1 d=190') >= 0 && rawLine.indexOf('Nguyễn Lương Bằng') >= 0,
+            'createRawFilter summarizes cmd 0x40 text frames instead of dropping them silently');
     }
 
     // classifyNavAlert across all 35 alert kinds, disambiguation, and normal streets
@@ -845,7 +860,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.8'
+    ok(comp.version === '1.3.9'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -861,7 +876,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.8 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.9 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -994,6 +1009,7 @@ setInterval(() => {
         const eorP = OB.buildSpeedCameraEor(99001, { kind: 'penalty', label: 'Camera phạt nguội', dist: 250, speed: 60 }, 50);
         const eorCustom = OB.buildSpeedCameraEor(99002, { kind: 'tl_red', label: 'Đèn ĐỎ', dist: 80 }, 50, { customIcons: true });
         const eorSpeedNoDup = OB.buildSpeedCameraEor(99003, { kind: 'speed', label: 'Camera tốc độ 60', dist: 83, speed: 60 }, 50, { customIcons: true });
+        const eorWarn = OB.buildSpeedCameraEor(99004, { kind: 'warning', dist: 220 }, 50, { customIcons: true });
         ok(OB.selectGuidingStep(80) === 'GS31' && OB.selectGuidingStep(250) === 'GS2' && OB.selectGuidingStep(600) === 'GS1',
             'selectGuidingStep maps distance ranges to verified GS31/GS2/GS1 OEM guiding steps');
         ok(eorP.eors[0].speedCamera.uid === '99001'
@@ -1009,8 +1025,10 @@ setInterval(() => {
             && eorSpeedNoDup.eors[0].speedCamera.description.elements[0].text === 'Camera tốc độ 60 km/h'
             && eorSpeedNoDup.eors[0].speedCamera.formattedDistance.distance === '80'
             && eorSpeedNoDup.eors[0].speedCamera.formattedDistance.rawDistance === 83
-            && eorSpeedNoDup.eors[0].speedCamera.distanceToDestination === 83,
-            'buildSpeedCameraEor produces verified ProjectedModeGuiding speedCamera payload without duplicate speed text');
+            && eorSpeedNoDup.eors[0].speedCamera.distanceToDestination === 83
+            && eorWarn.eors[0].speedCamera.speedCameraInfo.cameraIcon.id === OB.NAV_ICON_IDS.warning
+            && eorWarn.eors[0].speedCamera.description.elements[0].text === 'Cảnh báo phía trước',
+            'buildSpeedCameraEor produces verified ProjectedModeGuiding speedCamera payload without duplicate speed text or false penalty icon');
         ok(OB.makeNavIconId(4, 194).length === 76
             && OB.makeNavIconId(4, 194).indexOf('ABXX') === 0
             && OB.resolveAlertIconId('penalty') === OB.NAV_ICON_IDS.enforce
@@ -1159,6 +1177,56 @@ setInterval(() => {
             && !fs.existsSync(ctrySliPath),
             'createOemBridge stops country injection and removes sli file cleanly when active=false and country=null');
         ctryBridge.stop();
+
+        // ---- 3e-2. ProjectedModeGuiding currentRoad Mirroring (Guidance.currentRoad + VietMap roadName fallback) ----
+        {
+            const roadSetCalls = [];
+            const seenIfaces = [];
+            let guidRoadCb = null;
+            const roadHub = {
+                nativeTick: (fn) => Promise.resolve().then(fn),
+                generateTarget: (k, entry) => {
+                    seenIfaces.push({ k, iface: entry.iface, attrs: entry.attributes });
+                    return Promise.resolve({ name: entry.iface, instances: { Main_Instance: 128 } });
+                },
+                getBinding: () => ({
+                    buildProxy: (cfg) => Promise.resolve({
+                        init: () => Promise.resolve(),
+                        isAvailable: () => true,
+                        subscribeToAvailability: () => {},
+                        subscribe: (sub) => {
+                            if (cfg.name.indexOf('guiding.Guidance') >= 0 && sub.name === 'currentRoad') guidRoadCb = sub.onReceive;
+                            return Promise.resolve();
+                        },
+                        getValue: (field) => {
+                            if (field === 'currentRoad') return Promise.resolve({ elements: [{ text: 'Đường Số 1C' }] });
+                            return Promise.resolve({ guidanceState: 'INACTIVE' });
+                        },
+                        setValue: (field, val) => { roadSetCalls.push({ iface: cfg.name, field, val }); return Promise.resolve(); },
+                        callMethod: () => Promise.resolve(),
+                    }),
+                }),
+            };
+            const roadBridge = OB.createOemBridge({ someipHub: roadHub, run: runDir, sliFile: path.join(runDir, 'sli-road-test'), addUpdateDelayMs: 0, log: () => {} });
+            const tR = Date.now();
+            roadBridge.update({ active: true, sliLimit: null, alert: { kind: 'no_park_stop', label: 'Cấm dừng - Cấm đỗ', dist: 250 }, speedKmh: 30, extNavActive: false }, tR);
+            await sleep(40);
+            roadBridge.update({ active: true, sliLimit: null, alert: { kind: 'no_park_stop', label: 'Cấm dừng - Cấm đỗ', dist: 240 }, speedKmh: 30, extNavActive: false }, tR + 100);
+            await sleep(40);
+            ok(seenIfaces.some((x) => x.k === 'oem_guid' && x.iface === 'de.bmw.infotainment.navigation.guiding.Guidance' && x.attrs && x.attrs.currentRoad === 'rs')
+                && seenIfaces.some((x) => x.k === 'oem_pmg' && x.attrs && x.attrs.currentRoad === 'w'),
+                'oem-bridge binds guiding.Guidance.currentRoad (rs) and ProjectedModeGuiding.currentRoad (w)');
+            ok(roadSetCalls.some((c) => c.iface.indexOf('ProjectedModeGuiding') >= 0 && c.field === 'currentRoad' && c.val.elements[0].text === 'Đường Số 1C')
+                && roadBridge.status().road === 'Đường Số 1C',
+                'oem-bridge mirrors live Guidance.currentRoad onto ProjectedModeGuiding while alert card is active');
+            if (guidRoadCb) guidRoadCb({ elements: [] });
+            roadBridge.update({ active: true, sliLimit: null, alert: { kind: 'no_park_stop', label: 'Cấm dừng - Cấm đỗ', dist: 200 }, speedKmh: 30, extNavActive: false, roadName: 'Nguyễn Văn Linh' }, tR + 300);
+            await sleep(40);
+            ok(roadSetCalls.some((c) => c.field === 'currentRoad' && c.val.elements[0].text === 'Nguyễn Văn Linh')
+                && roadBridge.status().road === 'Nguyễn Văn Linh',
+                'oem-bridge falls back to VietMap roadName when Guidance.currentRoad is empty');
+            roadBridge.stop();
+        }
 
         // ---- 3f. KAFAS4 Live Traffic Light (0xd536) & OEM Alert Priority ----
         const tlSt = SC.createState();

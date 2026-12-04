@@ -281,9 +281,8 @@ static void maybe_patch_message(const void *msg) {
             patched = 1;
         } else if (meth == METH_SL_PROF_NG2 && len == 10) {
             buf[0] = encode_limit_prof(st.cur_kmh);
-            if (st.next_kmh >= 5) {
-                buf[3] = encode_limit_prof(st.next_kmh);
-            }
+            buf[3] = (st.next_kmh >= 5) ? encode_limit_prof(st.next_kmh) : 62;
+            buf[6] = 62; /* SIGNAL_NICHT_VERFUEGBAR: prevent BMW map lookahead profile leak */
             patched = 1;
         } else if (meth == METH_NAV_GRAPH && len == 10) {
             buf[3] = encode_limit_ng(st.cur_kmh);

@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.8';
+const VERSION = '1.3.9';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -74,6 +74,7 @@ const VIEWS = ['none', 'left', 'right', 'all', 'front'];
 const RESTART_MS = 2000, RESTART_MAX_MS = 60000, YOUNG_MS = 10000, LOG_MAX = 512 * 1024;
 const VMHUD_SIGN_STALE_MS = 8000;
 const VMHUD_NAV_ALERT_STALE_MS = 8000;
+const VMHUD_NAV_ALERT_LATCH_MS = 120000;
 const STATUS_FILE = () => path.join(CFG.run, 'status.json');
 const APP_RUN = () => path.join(CFG.run, 'app');
 const CTL_SOCK = () => path.join(APP_RUN(), 'ctl.sock');
@@ -569,20 +570,37 @@ function arLine(ar, nav, now, dataDir) {
 const vmhud = {
     transport: null, connected: false, model: null, at: 0,
     limit: null, next: null, nextDist: null, camType: null, camDist: null, hint: null, alert: null, navAlert: null,
+    roadName: null, lastNavLogKey: '', alertLastDist: null,
     packets: 0, bleState: 'off', bleAdapter: null, bleError: null, bleDetail: null, usbDev: null,
 };
 
 function applyNavPayload(nav, now) {
     if (!nav || typeof nav !== 'object') return;
+    if (typeof nav.currentRoad === 'string' && nav.currentRoad.trim()) {
+        vmhud.roadName = nav.currentRoad.trim().slice(0, 64);
+    }
     const text = typeof nav.nextRoad === 'string' ? nav.nextRoad : '';
     const c = vmHud.classifyNavAlert(text);
-    if (!c) {
-        vmhud.navAlert = null;
-        return;
-    }
     const rawDist = Number(nav.dist);
     const dist = Number.isFinite(rawDist) && rawDist > 0 && rawDist < 30000 ? Math.round(rawDist) : null;
+    if (text.trim()) {
+        const logKey = text.trim() + '|' + (c ? (c.kind || 'ignored') : 'unmatched');
+        if (logKey !== vmhud.lastNavLogKey) {
+            vmhud.lastNavLogKey = logKey;
+            log('vm-hud nav40: next="' + text.trim().slice(0, 60) + '" road="' + (vmhud.roadName || '').slice(0, 40) + '" dist=' + dist + ' -> ' + (c ? (c.kind || 'ignored') : 'unmatched'));
+        }
+    }
+    if (!c) {
+        if (!vmhud.alert) vmhud.navAlert = null;
+        return;
+    }
     vmhud.navAlert = { kind: c.kind || null, ignored: !!c.ignored, dist, text, at: now };
+}
+
+function freshNavAlert(now) {
+    if (!vmhud.navAlert || now < vmhud.navAlert.at - 2000) return null;
+    const maxAge = vmhud.alert ? VMHUD_NAV_ALERT_LATCH_MS : VMHUD_NAV_ALERT_STALE_MS;
+    return (now - vmhud.navAlert.at <= maxAge) ? vmhud.navAlert : null;
 }
 
 /* ---------------- Waze on Cluster & Geometry ---------------- */
@@ -1053,8 +1071,8 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
     const panel = Object.assign({ visible: !isOemNative && showOk && wantMap && onPanel, guide: 1 }, g.panel);
     const hud = Object.assign({ visible: !isOemNative && showOk && wantHud && woc.hud, guide: guideHold }, g.hud);
 
-    /* camera & road alerts (VietMap HUD cmd 0x01 refined by cmd 0x40) */
-    const freshNav = (vmhud.navAlert && now - vmhud.navAlert.at <= VMHUD_NAV_ALERT_STALE_MS && now >= vmhud.navAlert.at - 2000) ? vmhud.navAlert : null;
+    /* camera & road alerts (VietMap HUD cmd 0x01 refined by latched cmd 0x40) */
+    const freshNav = freshNavAlert(now);
     const alert = d.on && vmhudFresh && vmhud.connected && !placing ? vmHud.mergeAlerts(vmhud.alert, freshNav) : null;
     const alertOk = renderer.installed !== false && !!alert;
     const alertKind = alert ? vmHud.alertKind(alert) : null;
@@ -1074,7 +1092,7 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
         kind: alertKind,
     }, g.hudAlert);
 
-    const vmSliLimit = (isOemNative && d.on && !placing && source === 'vmhud' && vmhudLimit) ? vmhudLimit : null;
+    const vmSliLimit = (isOemNative && d.on && !placing && vmhudLimit) ? vmhudLimit : null;
     const tlRaw = camState.tl;
     const tlGood = (tlRaw && tlRaw.good) ? tlRaw.good : null;
     const tlConfirmed = !!(tlGood && tlGood.at && tlGood.since !== undefined
@@ -1321,7 +1339,7 @@ function run() {
         applyLayers({ symbol: s.symbol, map: s.map, panel: s.panel, hud: s.hud, warn: s.over, mapAlert: s.mapAlert, panelAlert: s.panelAlert, hudAlert: s.hudAlert });
 
         const extNavActive = !!(navInfo && navInfo.last && navInfo.last.active);
-        if (oem) oem.update(Object.assign({}, s.oemInject, { extNavActive }), now);
+        if (oem) oem.update(Object.assign({}, s.oemInject, { extNavActive, roadName: vmhud.roadName || null }), now);
         const oemSt = oem ? oem.status() : null;
         const shown = [];
         if (s.map.visible || s.panel.visible) shown.push('map');
@@ -1335,7 +1353,7 @@ function run() {
             s.panelAlert.kind, s.panelAlert.visible, s.mapAlert.kind, s.mapAlert.visible, s.hudAlert.visible,
             vmhud.bleState, vmhud.bleDetail, vmhud.usbDev,
             vmc.on, vmc.running, vmc.error, navInfo.state, navInfo.last,
-            oemSt ? [oemSt.adasUp, oemSt.sliLimit, oemSt.pmgUp, oemSt.alertKind, oemSt.alertDist, oemSt.adasError, oemSt.pmgError, oemSt.country, oemSt.countryError, oemSt.sliCarried, oemSt.hooks] : null,
+            oemSt ? [oemSt.adasUp, oemSt.sliLimit, oemSt.pmgUp, oemSt.alertKind, oemSt.alertDist, oemSt.road, oemSt.adasError, oemSt.pmgError, oemSt.country, oemSt.countryError, oemSt.sliCarried, oemSt.hooks] : null,
             camState.tl ? [camState.tl.active, camState.tl.color, camState.tl.dist] : null,
         ]);
         if (statusKey !== lastStatusKey || now - lastWriteAt >= 950) {
@@ -1488,7 +1506,7 @@ function run() {
             onFrame: (ev) => onVmHudEvent('usb', ev),
             onRaw: (msg) => {
                 const now = Date.now();
-                if (msg && msg.dir === 'rx' && typeof msg.hex === 'string' && msg.hex.length >= 64 && msg.hex.length <= 600
+                if (msg && msg.dir === 'rx' && typeof msg.hex === 'string' && msg.hex.length >= 64 && msg.hex.length <= 32768
                     && msg.hex.slice(0, 8).toLowerCase() === 'a55a37c3' && msg.hex.slice(24, 26).toLowerCase() === '40'
                     && /^[0-9a-fA-F]+$/.test(msg.hex)) {
                     const nav = vmHud.parseNavFrame(Buffer.from(msg.hex, 'hex'));
@@ -1517,11 +1535,12 @@ function run() {
                 vmhud.limit = Number.isInteger(lim) && lim >= 5 && lim <= 199 ? lim : null;
                 if (!connected) {
                     vmhud.navAlert = null;
+                    vmhud.alertLastDist = null;
                 } else if (msg.nav && typeof msg.nav === 'object') {
                     const navAge = Number(msg.nav.ageMs);
-                    if (msg.nav.ageMs !== undefined && Number.isFinite(navAge) && navAge >= 0 && navAge <= VMHUD_NAV_ALERT_STALE_MS) {
+                    if (msg.nav.ageMs !== undefined && Number.isFinite(navAge) && navAge >= 0 && navAge <= VMHUD_NAV_ALERT_LATCH_MS) {
                         applyNavPayload({ dir: msg.nav.dir, dist: msg.nav.dist, nextRoad: msg.nav.next, currentRoad: msg.nav.road }, now - navAge);
-                    } else if (vmhud.navAlert && now - vmhud.navAlert.at > VMHUD_NAV_ALERT_STALE_MS) {
+                    } else if (!vmhud.alert && vmhud.navAlert && now - vmhud.navAlert.at > VMHUD_NAV_ALERT_STALE_MS) {
                         vmhud.navAlert = null;
                     }
                 }
@@ -1534,6 +1553,18 @@ function run() {
                 } else {
                     vmhud.alert = null;
                 }
+                if (!vmhud.alert) {
+                    vmhud.alertLastDist = null;
+                    if (vmhud.navAlert && (now - vmhud.navAlert.at) > 4000) {
+                        vmhud.navAlert = null;
+                    }
+                } else {
+                    if (vmhud.alertLastDist !== null && vmhud.alert.dist > vmhud.alertLastDist + 80
+                        && vmhud.navAlert && (now - vmhud.navAlert.at) > 2000) {
+                        vmhud.navAlert = null;
+                    }
+                    vmhud.alertLastDist = vmhud.alert.dist;
+                }
                 if ((prevAlert ? prevAlert.type : null) !== (vmhud.alert ? vmhud.alert.type : null)) {
                     log('vm-hud (usb): camera ' + (vmhud.alert ? 'type ' + vmhud.alert.type + ' in ' + vmhud.alert.dist + ' m' + (vmhud.alert.speed ? ', ' + vmhud.alert.speed + ' km/h' : '') : 'passed'));
                 }
@@ -1541,7 +1572,7 @@ function run() {
                 vmhud.next = Number.isInteger(nxt) && nxt >= 5 && nxt <= 199 ? nxt : null;
                 vmhud.camDist = Number.isFinite(Number(msg.dist)) ? Number(msg.dist) : null;
                 vmhud.camType = Number.isFinite(Number(msg.camType)) ? Number(msg.camType) : null;
-                const freshNav = (vmhud.navAlert && now - vmhud.navAlert.at <= VMHUD_NAV_ALERT_STALE_MS && now >= vmhud.navAlert.at - 2000) ? vmhud.navAlert : null;
+                const freshNav = freshNavAlert(now);
                 vmhud.hint = vmHud.alertHint(vmHud.mergeAlerts(vmhud.alert, freshNav));
                 vmhud.packets++;
                 try { coordinate(now); } catch (e) {}
@@ -1622,6 +1653,7 @@ module.exports = {
         Object.assign(vmhud, {
             transport: null, connected: false, model: null, at: 0,
             limit: null, next: null, nextDist: null, camType: null, camDist: null, hint: null, alert: null, navAlert: null,
+            roadName: null, lastNavLogKey: '', alertLastDist: null,
             packets: 0, bleState: 'off', bleAdapter: null, bleError: null, bleDetail: null, usbDev: null,
         });
     },

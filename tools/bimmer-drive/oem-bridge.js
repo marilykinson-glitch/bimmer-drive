@@ -234,7 +234,8 @@ function roundEorDistance(distM) {
 function buildSpeedCameraEor(uid, alert, speedKmh, opts) {
     const distM = Math.max(10, Math.min(30000, Math.round(Number(alert && alert.dist) || 300)));
     const shownDistM = roundEorDistance(distM);
-    const baseText = (alert && alert.label) ? String(alert.label) : 'Camera phía trước';
+    const defaultText = (alert && alert.kind === 'warning') ? 'Cảnh báo phía trước' : 'Camera phía trước';
+    const baseText = (alert && alert.label) ? String(alert.label) : defaultText;
     let text = baseText;
     if (alert && alert.speed) {
         const spd = String(alert.speed).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -248,7 +249,7 @@ function buildSpeedCameraEor(uid, alert, speedKmh, opts) {
     }
     const mps = Math.max(5, Number.isFinite(Number(speedKmh)) && Number(speedKmh) > 0 ? Number(speedKmh) / 3.6 : 50 / 3.6);
     const idStr = String(uid);
-    const useCustom = !!(opts && opts.customIcons);
+    const useCustom = !!(opts && opts.customIcons) && !(alert && alert.kind === 'warning');
     const iconId = useCustom
         ? ('BMDRV_' + oemIcons.canonicalIconName(alert && alert.kind))
         : resolveAlertIconId(alert && alert.kind);
@@ -432,6 +433,7 @@ function createOemBridge(opts) {
         alertPushes: 0,
         extGuiding: false,
         customIcons: isCustomIconsActive(Date.now()),
+        road: null,
         country: null,
         countryCode: null,
         countryPushes: 0,
@@ -477,6 +479,34 @@ function createOemBridge(opts) {
     let lastAlertAt = 0;
     let ownGuidanceActive = false;
     let coreIconsReady = false;
+    let liveGuidanceRoad = null;
+    let pushedRoadSig = '';
+
+    function extractRoadText(desc) {
+        if (!desc || !Array.isArray(desc.elements)) return null;
+        const parts = [];
+        for (let i = 0; i < desc.elements.length; i++) {
+            const el = desc.elements[i];
+            if (el && typeof el.text === 'string' && el.text.trim()) parts.push(el.text.trim());
+        }
+        return parts.length ? parts.join(' ').slice(0, 64) : null;
+    }
+
+    function resolveRoadDesc(fallbackName) {
+        if (extractRoadText(liveGuidanceRoad)) return liveGuidanceRoad;
+        if (typeof fallbackName === 'string' && fallbackName.trim()) {
+            return { elements: [{ text: fallbackName.trim().slice(0, 64) }] };
+        }
+        return null;
+    }
+
+    function syncPmgRoad(desc) {
+        if (!pmgPx || !st.pmgUp || !ownGuidanceActive || !desc) return;
+        const sig = JSON.stringify(desc);
+        if (sig === pushedRoadSig) return;
+        pushedRoadSig = sig;
+        hub.nativeTick(() => pmgPx.setValue('currentRoad', desc)).catch(() => { pushedRoadSig = ''; });
+    }
 
     function buildProxy(key, customEntry, pickInst) {
         return hub.generateTarget(key, customEntry).then((cfg) => {
@@ -527,6 +557,7 @@ function createOemBridge(opts) {
             jobs.push(buildProxy('oem_pmg', {
                 iface: 'de.bmw.infotainment.navigation.projectedmodeguiding.ProjectedModeGuiding',
                 instances: '*',
+                attributes: { currentRoad: 'w' },
                 methods: ['setGuidanceState', 'addEventsOnRoute', 'updateEventsOnRoute', 'passEventOnRoute'],
             }, (insts) => (insts.indexOf('Main_Instance') >= 0 ? 'Main_Instance' : insts[0])).then((p) => {
                 pmgPx = p;
@@ -537,6 +568,7 @@ function createOemBridge(opts) {
                     p.subscribeToAvailability((a) => {
                         if (st.pmgUp !== !!a) log('oem: ProjectedModeGuiding 0xfb35 ' + (a ? 'available' : 'not available'));
                         st.pmgUp = !!a;
+                        if (!a) pushedRoadSig = '';
                     });
                 } catch (e) {}
                 log('oem: ProjectedModeGuiding 0xfb35 proxy ready (up=' + st.pmgUp + ')');
@@ -552,17 +584,23 @@ function createOemBridge(opts) {
 
         if (!guidPx) {
             jobs.push(buildProxy('oem_guid', {
-                iface: 'de.bmw.infotainment.navigation.Guidance',
+                iface: 'de.bmw.infotainment.navigation.guiding.Guidance',
                 instances: '*',
-                attributes: { guidanceState: 'rs' },
-            }).then((p) => {
+                attributes: { guidanceState: 'rs', currentRoad: 'rs' },
+            }, (insts) => (insts.indexOf('Main_Instance') >= 0 ? 'Main_Instance' : insts[0])).then((p) => {
                 guidPx = p;
-                const onVal = (v) => {
+                const onStateVal = (v) => {
                     if (!ownGuidanceActive) st.extGuiding = isGuidanceActiveValue(v);
                 };
-                try { hub.nativeTick(() => p.subscribe({ name: 'guidanceState', onReceive: onVal })).catch(() => {}); } catch (e) {}
-                try { hub.nativeTick(() => p.getValue('guidanceState', 2000)).then(onVal, () => {}); } catch (e) {}
-            }).catch(() => { /* optional external-guidance observer */ }));
+                const onRoadVal = (v) => {
+                    liveGuidanceRoad = extractRoadText(v) ? v : null;
+                    if (ownGuidanceActive && liveGuidanceRoad) syncPmgRoad(liveGuidanceRoad);
+                };
+                try { hub.nativeTick(() => p.subscribe({ name: 'guidanceState', onReceive: onStateVal })).catch(() => {}); } catch (e) {}
+                try { hub.nativeTick(() => p.getValue('guidanceState', 2000)).then(onStateVal, () => {}); } catch (e) {}
+                try { hub.nativeTick(() => p.subscribe({ name: 'currentRoad', onReceive: onRoadVal })).catch(() => {}); } catch (e) {}
+                try { hub.nativeTick(() => p.getValue('currentRoad', 2000)).then(onRoadVal, () => {}); } catch (e) {}
+            }).catch(() => { /* optional external-guidance & street-name observer */ }));
         }
 
         Promise.all(jobs).then(() => { initInFlight = false; }, () => { initInFlight = false; });
@@ -604,6 +642,7 @@ function createOemBridge(opts) {
     }
 
     function prepareCustomIcon(kind, now) {
+        if (kind === 'warning') return false;
         const custom = isCustomIconsActive(now);
         st.customIcons = custom;
         if (!custom) return false;
@@ -615,7 +654,7 @@ function createOemBridge(opts) {
         }
     }
 
-    function sendAddAlert(uid, alert, speedKmh, extBusy, sig, distM, now) {
+    function sendAddAlert(uid, alert, speedKmh, extBusy, sig, distM, now, roadDesc) {
         pmgBusy = true;
         const useCustom = prepareCustomIcon(alert && alert.kind, now);
         const eor = buildSpeedCameraEor(uid, alert, speedKmh, { customIcons: useCustom });
@@ -626,6 +665,8 @@ function createOemBridge(opts) {
                     guidingProvider: 'OTHER',
                 })).then(() => {
                     ownGuidanceActive = true;
+                    pushedRoadSig = '';
+                    if (roadDesc) syncPmgRoad(roadDesc);
                 });
             }
             return Promise.resolve();
@@ -693,8 +734,10 @@ function createOemBridge(opts) {
                         guidingProvider: 'NONE',
                     })).then(() => {
                         ownGuidanceActive = false;
+                        pushedRoadSig = '';
                     }, () => {
                         ownGuidanceActive = false;
+                        pushedRoadSig = '';
                     });
                 }
                 return null;
@@ -825,13 +868,16 @@ function createOemBridge(opts) {
 
         /* 2. Camera / Red-Light Alert Injection (`0xfb35`) */
         const extBusy = !!(w.extNavActive || st.extGuiding);
+        const roadDesc = resolveRoadDesc(w.roadName);
+        st.road = extractRoadText(roadDesc);
+        if (ownGuidanceActive && roadDesc) syncPmgRoad(roadDesc);
         if (w.alert && pmgPx && st.pmgUp && !pmgBusy) {
             const distM = Math.max(10, Math.min(30000, Math.round(Number(w.alert.dist) || 300)));
             const shownDistM = roundEorDistance(distM);
             const sig = String(w.alert.kind || 'camera') + '|' + String(w.alert.speed || 0) + '|' + String(w.alert.label || '');
             if (!activeUid) {
                 const uid = String(99000 + (++uidSeq % 900));
-                sendAddAlert(uid, w.alert, w.speedKmh, extBusy, sig, distM, t);
+                sendAddAlert(uid, w.alert, w.speedKmh, extBusy, sig, distM, t, roadDesc);
             } else if (sig !== activeAlertSig || (shownDistM !== activeAlertShownDist && t - lastAlertAt >= ALERT_REFRESH_MS)) {
                 /* Update EOR in-place on color/type or quantized distance change so HUD never flickers LoadingIndicator */
                 sendUpdateAlert(activeUid, w.alert, w.speedKmh, extBusy, sig, distM, t);
@@ -862,6 +908,7 @@ function createOemBridge(opts) {
                 pmgPx.callMethod('passEventOnRoute', { eorId: oldUid }).catch(() => {}).then(() => {
                     if (ownGuidanceActive) {
                         ownGuidanceActive = false;
+                        pushedRoadSig = '';
                         return pmgPx.callMethod('setGuidanceState', { guidanceState: 'INACTIVE', guidingProvider: 'NONE' }).catch(() => {});
                     }
                     return null;

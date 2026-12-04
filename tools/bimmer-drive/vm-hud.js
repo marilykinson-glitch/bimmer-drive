@@ -180,7 +180,7 @@ function parseNavFrame(buf) {
     if (body.length < 11) return null;
     const dir = body[0];
     const imgLen = body.readUInt32BE(1);
-    if (imgLen > 1) return null;
+    if (imgLen > body.length - 10) return null;
     const off = 5 + imgLen;
     if (off + 5 > body.length) return null;
     const dist = body.readUInt32BE(off);
@@ -193,7 +193,7 @@ function parseNavFrame(buf) {
     const curStart = clenOff + 1;
     if (curStart + clen > body.length) return null;
     const currentRoad = body.slice(curStart, curStart + clen).toString('utf8');
-    return { dir, dist, nextRoad, currentRoad };
+    return { dir, dist, nextRoad, currentRoad, imgLen };
 }
 
 function mergeAlerts(camAlert, navAlert) {
@@ -230,7 +230,7 @@ function alertKind(alert) {
     }
     if (!Number.isInteger(alert.type)) return null;
     if (alert.speed) return 'speed';
-    return 'penalty';
+    return 'warning';
 }
 
 /**
@@ -244,7 +244,7 @@ function alertHint(alert) {
     }
     if (!Number.isInteger(alert.type)) return null;
     if (alert.speed) return 'Camera tốc độ ' + alert.speed;
-    if (alert.type === 1) return 'Camera giám sát';
+    if (alert.type === 1) return 'Cảnh báo phía trước';
     return 'Cảnh báo loại ' + alert.type;
 }
 
@@ -515,9 +515,20 @@ function createRawFilter(opts) {
         if (msg.evt) return t + ' evt ' + String(msg.evt).slice(0, 24) + (msg.name ? ' ' + String(msg.name).slice(0, 24) : '');
         if (msg.dir !== 'rx' || typeof msg.hex !== 'string') return null;
         const hex = msg.hex.toLowerCase();
-        if (hex.length < 42 || hex.length > 600 || hex.indexOf('a55a37c3') !== 0 || !/^[0-9a-f]+$/.test(hex)) return null;
+        if (hex.length < 42 || hex.length > 32768 || hex.indexOf('a55a37c3') !== 0 || !/^[0-9a-f]+$/.test(hex)) return null;
         const cmd = hex.slice(24, 26);
-        if (cmd === '40') return null;
+        if (cmd === '40') {
+            const nav = parseNavFrame(Buffer.from(hex, 'hex'));
+            const key = nav ? (String(nav.nextRoad || '') + '|' + String(nav.currentRoad || '')) : ('raw_len=' + Math.floor(hex.length / 2));
+            const prev = last[cmd];
+            if (prev && prev.body === key && (now - prev.at) < repeatMs) return null;
+            last[cmd] = { body: key, at: now };
+            if (nav) {
+                return t + ' rx 40 img=' + nav.imgLen + ' d=' + nav.dist + ' next=' + JSON.stringify(nav.nextRoad) + ' road=' + JSON.stringify(nav.currentRoad);
+            }
+            return t + ' rx 40 raw_len=' + Math.floor(hex.length / 2);
+        }
+        if (hex.length > 600) return null;
         const body = hex.slice(26, hex.length - 16);
         const prev = last[cmd];
         if (prev && prev.body === body && (now - prev.at) < repeatMs) return null;
