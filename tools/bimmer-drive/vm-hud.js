@@ -112,8 +112,13 @@ const ALERT_FILTER_MODES = ['essential', 'cameras', 'all', 'off'];
 const CAMERA_ALERT_KINDS = { penalty: 1, traffic: 1, speed: 1, checkpoint: 1, ai: 1 };
 const NON_ESSENTIAL_ALERT_KINDS = {
     no_park_stop: 1, no_park_odd: 1, no_park_even: 1, no_park: 1,
-    rest_area: 1, stop_lane: 1, toll: 1, toll_etc: 1,
+    rest_area: 1, stop_lane: 1, toll: 1, toll_etc: 1, warning: 1,
 };
+const IGNORED_NAV_CAPTION_KEYS = [
+    'tốc độ tiếp theo',
+    'giới hạn tốc độ tiếp theo',
+    'next speed',
+];
 const SPEED_CAM_UNDER_MARGIN_KMH = 10;
 
 /* Longest/most-specific patterns first so compound signs always win over single ones. */
@@ -248,9 +253,19 @@ function parseNavTailChunk(buf) {
     return best ? { dir: 0, dist: best.dist, nextRoad: best.nextRoad, currentRoad: best.currentRoad, imgLen: -1 } : null;
 }
 
+function isIgnoredNavText(text) {
+    if (typeof text !== 'string') return false;
+    const norm = text.trim().toLowerCase();
+    if (!norm) return false;
+    for (let i = 0; i < IGNORED_NAV_CAPTION_KEYS.length; i++) {
+        if (norm.indexOf(IGNORED_NAV_CAPTION_KEYS[i]) >= 0) return true;
+    }
+    return false;
+}
+
 function mergeAlerts(camAlert, navAlert) {
     if (navAlert && navAlert.ignored) {
-        if (camAlert && !camAlert.speed && navAlert.dist > 0 && Math.abs(camAlert.dist - navAlert.dist) <= 120) {
+        if (camAlert && !camAlert.speed && (!navAlert.dist || camAlert.dist <= navAlert.dist + 120)) {
             return null;
         }
         return camAlert || null;
@@ -812,6 +827,7 @@ module.exports = {
     parseNavFrame,
     parseNavTailChunk,
     classifyNavAlert,
+    isIgnoredNavText,
     mergeAlerts,
     splitCams,
     alertHint,

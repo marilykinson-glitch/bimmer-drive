@@ -49,9 +49,11 @@ enum {
     METH_CUR_SEG_NG2 = 1,
     METH_NAV_GRAPH = 21,
     METH_NAV_GRAPH_MAP_DATA = 23,
+    METH_SYNC_NG = 25,
     METH_NAV_SYS_INFO = 26,
     METH_SL_PROF_NG2 = 28
 };
+static const long RESYNC_COOLDOWN_MS = 4000L;
 
 /* CommonAPI::SomeIP::Message getters/mutator resolved dynamically from libCommonAPI-SomeIP.so.3.1.12 */
 typedef uint16_t (*msg_u16_fn)(const void *msg);
@@ -123,6 +125,31 @@ static pthread_mutex_t g_state_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_trace_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_mark_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long g_sli_patched;
+static uint8_t g_last_ng_limit;
+static int g_pending_resync;
+static long g_last_resync_ms = -100000L;
+
+static int update_and_consume_resync(int active, uint8_t cur_ng, int can_consume) {
+    int fire = 0;
+    pthread_mutex_lock(&g_state_mu);
+    if (!active || cur_ng == 0) {
+        g_last_ng_limit = 0;
+        g_pending_resync = 0;
+    } else {
+        long now = mono_ms();
+        if (g_last_ng_limit != 0 && g_last_ng_limit != cur_ng && now - g_last_resync_ms >= RESYNC_COOLDOWN_MS) {
+            g_pending_resync = 1;
+        }
+        g_last_ng_limit = cur_ng;
+        if (can_consume && g_pending_resync) {
+            g_pending_resync = 0;
+            g_last_resync_ms = now;
+            fire = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_state_mu);
+    return fire;
+}
 
 /* sendMessage is called from several threads: one writer of the marker at a time, the others skip. */
 static void touch_marker(void) {
@@ -278,19 +305,31 @@ static void maybe_patch_message(const void *msg) {
     int sli_patched = 0;
 
     if (st.active && st.cur_kmh >= 5 && st.cur_kmh <= 250) {
+        uint8_t cur_ng = encode_limit_ng(st.cur_kmh);
+        int is_sync = (meth == METH_SYNC_NG && len == 8 && buf[0] > 0);
+        int do_resync = update_and_consume_resync(1, cur_ng, is_sync);
         if (meth == METH_CUR_SEG_NG2 && len == 11) {
-            buf[10] = encode_limit_ng(st.cur_kmh);
+            buf[10] = cur_ng;
             patched = 1;
+            sli_patched = 1;
         } else if (meth == METH_SL_PROF_NG2 && len == 10) {
             buf[0] = encode_limit_prof(st.cur_kmh);
             buf[3] = (st.next_kmh >= 5) ? encode_limit_prof(st.next_kmh) : 62;
             buf[6] = 62; /* SIGNAL_NICHT_VERFUEGBAR: prevent BMW map lookahead profile leak */
             patched = 1;
+            sli_patched = 1;
         } else if (meth == METH_NAV_GRAPH && len == 10) {
-            buf[3] = encode_limit_ng(st.cur_kmh);
+            buf[3] = cur_ng;
+            patched = 1;
+            sli_patched = 1;
+        } else if (is_sync && do_resync) {
+            /* One-shot CRC mismatch asks KAFAS4 (0x5D) to request immediate NavGraph resync on limit change */
+            buf[2] ^= 0xff;
+            buf[3] ^= 0xff;
             patched = 1;
         }
-        sli_patched = patched;
+    } else {
+        (void)update_and_consume_resync(0, 0, 0);
     }
 
     if (st.country_active) {

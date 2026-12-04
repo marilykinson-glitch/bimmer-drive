@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.11';
+const VERSION = '1.3.12';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -581,14 +581,20 @@ function applyNavPayload(nav, now) {
     }
     const text = typeof nav.nextRoad === 'string' ? nav.nextRoad : '';
     const c = vmHud.classifyNavAlert(text);
+    const ignored = !c && vmHud.isIgnoredNavText(text);
     const rawDist = Number(nav.dist);
     const dist = Number.isFinite(rawDist) && rawDist > 0 && rawDist < 30000 ? Math.round(rawDist) : null;
     if (text.trim()) {
-        const logKey = text.trim() + '|' + (c ? (c.kind || 'ignored') : 'unmatched');
+        const tag = c ? (c.kind || 'ignored') : (ignored ? 'ignored' : 'unmatched');
+        const logKey = text.trim() + '|' + tag;
         if (logKey !== vmhud.lastNavLogKey) {
             vmhud.lastNavLogKey = logKey;
-            log('vm-hud nav40: next="' + text.trim().slice(0, 60) + '" road="' + (vmhud.roadName || '').slice(0, 40) + '" dist=' + dist + ' -> ' + (c ? (c.kind || 'ignored') : 'unmatched'));
+            log('vm-hud nav40: next="' + text.trim().slice(0, 60) + '" road="' + (vmhud.roadName || '').slice(0, 40) + '" dist=' + dist + ' -> ' + tag);
         }
+    }
+    if (ignored) {
+        vmhud.navAlert = { kind: null, ignored: true, dist, text, at: now };
+        return;
     }
     if (!c) {
         if (!vmhud.alert) vmhud.navAlert = null;
@@ -1117,7 +1123,8 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
         && now >= tlGood.at - 2000 && (now - tlGood.at) < signsCam.TL_GOOD_HOLD_MS
         && Number(tlGood.dist) > 0 && Number(tlGood.dist) <= 130
         && Number(tlGood.quality) >= 8
-        && Number(tlGood.color) >= 0 && Number(tlGood.color) <= 3) ? tlGood : null;
+        && Number(tlGood.color) >= 0 && Number(tlGood.color) <= 3
+        && !(spd !== null && spd > 8 && Number(tlGood.color) === 2)) ? tlGood : null;
     const oemInject = {
         active: isOemNative && d.on,
         sliLimit: vmSliLimit,
@@ -1683,12 +1690,13 @@ if (require.main === module) {
 
 module.exports = {
     VERSION, CFG, SIZES, OEM_SIZES, OEM_PANEL_CENTER, OEM_HUD_CENTER, BLINK, drawSign, drawAlert, alertMetres, configLine, auxLine, arLine, geometry, wocStatus,
-    vmhud, decideSigns, tlLabel, tlAlertKind, camState, readControlState, run, deactivate,
+    vmhud, applyNavPayload, decideSigns, tlLabel, tlAlertKind, camState, readControlState, run, deactivate,
     _reset: () => {
         appCache = null; appScanAt = 0; anhCache = null; anhScanAt = 0;
         appRun.dir = null; appRun.checkedAt = 0; appRun.proc = null; appRun.procAt = 0;
         liveControl = null; liveControlDir = null; labelSeq = null;
         renderer.targetSizes = {};
+        camState.speed = null; camState.speedAt = 0; camState.stillAt = 0;
         if (camState.tl) {
             Object.assign(camState.tl, { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, lostAt: 0, at: 0, events: 0, error: null });
         }

@@ -206,7 +206,7 @@ function buildAdasPayloads(limitKmh, nextKmh, nextDistM, seq) {
         },
         navGraph: {
             indexSegmentNavGraph: idx,
-            indexFatherSegmentNavGraph: idx > 1 ? idx - 1 : 0,
+            indexFatherSegmentNavGraph: 0,
             gradientNavGraph: 0,
             limitSpeedNavGraph: encodeLimitEnum(limitKmh),
             radiusSegmentNavGraph: 0,
@@ -481,6 +481,7 @@ function createOemBridge(opts) {
     let coreIconsReady = false;
     let liveGuidanceRoad = null;
     let pushedRoadSig = '';
+    let lastFallbackRoadText = '';
 
     function extractRoadText(desc) {
         if (!desc || !Array.isArray(desc.elements)) return null;
@@ -493,18 +494,20 @@ function createOemBridge(opts) {
     }
 
     function resolveRoadDesc(fallbackName) {
-        if (extractRoadText(liveGuidanceRoad)) return liveGuidanceRoad;
+        const liveText = extractRoadText(liveGuidanceRoad);
+        if (liveText && (!lastFallbackRoadText || liveText !== lastFallbackRoadText)) return liveGuidanceRoad;
         if (typeof fallbackName === 'string' && fallbackName.trim()) {
             return { elements: [{ text: fallbackName.trim().slice(0, 64) }] };
         }
         return null;
     }
 
-    function syncPmgRoad(desc) {
+    function syncPmgRoad(desc, isFallback) {
         if (!pmgPx || !st.pmgUp || !ownGuidanceActive || !desc) return;
         const sig = JSON.stringify(desc);
         if (sig === pushedRoadSig) return;
         pushedRoadSig = sig;
+        if (isFallback) lastFallbackRoadText = extractRoadText(desc) || '';
         hub.nativeTick(() => pmgPx.setValue('currentRoad', desc)).catch(() => { pushedRoadSig = ''; });
     }
 
@@ -593,8 +596,11 @@ function createOemBridge(opts) {
                     if (!ownGuidanceActive) st.extGuiding = isGuidanceActiveValue(v);
                 };
                 const onRoadVal = (v) => {
-                    liveGuidanceRoad = extractRoadText(v) ? v : null;
-                    if (ownGuidanceActive && liveGuidanceRoad) syncPmgRoad(liveGuidanceRoad);
+                    const txt = extractRoadText(v);
+                    if (ownGuidanceActive && lastFallbackRoadText && txt === lastFallbackRoadText) return;
+                    if (txt && txt !== lastFallbackRoadText) lastFallbackRoadText = '';
+                    liveGuidanceRoad = txt ? v : null;
+                    if (ownGuidanceActive && liveGuidanceRoad) syncPmgRoad(liveGuidanceRoad, false);
                 };
                 try { hub.nativeTick(() => p.subscribe({ name: 'guidanceState', onReceive: onStateVal })).catch(() => {}); } catch (e) {}
                 try { hub.nativeTick(() => p.getValue('guidanceState', 2000)).then(onStateVal, () => {}); } catch (e) {}
@@ -666,7 +672,7 @@ function createOemBridge(opts) {
                 })).then(() => {
                     ownGuidanceActive = true;
                     pushedRoadSig = '';
-                    if (roadDesc) syncPmgRoad(roadDesc);
+                    if (roadDesc) syncPmgRoad(roadDesc, roadDesc !== liveGuidanceRoad);
                 });
             }
             return Promise.resolve();
@@ -870,7 +876,7 @@ function createOemBridge(opts) {
         const extBusy = !!(w.extNavActive || st.extGuiding);
         const roadDesc = resolveRoadDesc(w.roadName);
         st.road = extractRoadText(roadDesc);
-        if (ownGuidanceActive && roadDesc) syncPmgRoad(roadDesc);
+        if (ownGuidanceActive && roadDesc) syncPmgRoad(roadDesc, roadDesc !== liveGuidanceRoad);
         if (w.alert && pmgPx && st.pmgUp && !pmgBusy) {
             const distM = Math.max(10, Math.min(30000, Math.round(Number(w.alert.dist) || 300)));
             const shownDistM = roundEorDistance(distM);

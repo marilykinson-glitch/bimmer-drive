@@ -691,7 +691,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.11' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.11 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.12' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.12 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -699,7 +699,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.11', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.12', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -905,7 +905,9 @@ setInterval(() => {
         ok(resNoDist && resNoDist.kind === 'res_out' && resNoDist.dist === null && VH.alertKind(resNoDist) === 'res_out',
             'mergeAlerts and alertKind handle nav alerts with null distance');
         const suppressed = VH.mergeAlerts({ type: 1, dist: 190, speed: null }, { kind: null, ignored: true, dist: 195 });
-        ok(suppressed === null, 'mergeAlerts suppresses generic type-1 camera when navAlert.ignored is true');
+        const suppressedClose = VH.mergeAlerts({ type: 1, dist: 15, speed: null }, { kind: null, ignored: true, dist: 215 });
+        ok(suppressed === null && suppressedClose === null && VH.isIgnoredNavText('Tốc độ tiếp theo') === true,
+            'mergeAlerts suppresses generic type-1 camera all the way down to 0m when navAlert.ignored is true');
         const keepSpd = VH.mergeAlerts({ type: 1, dist: 190, speed: 60 }, { kind: null, ignored: true, dist: 195 });
         ok(keepSpd && keepSpd.speed === 60, 'mergeAlerts never suppresses an explicit speed-camera tuple');
     }
@@ -924,8 +926,10 @@ setInterval(() => {
         ok(VH.filterAlert(noPark, { mode: 'essential', speedKmh: 40, limit: 50 }).filtered === true
             && VH.filterAlert(noPark, { mode: 'essential', speedKmh: 40, limit: 50 }).reason === 'non_essential'
             && VH.filterAlert(rest, { mode: 'essential', speedKmh: 80, limit: 100 }).reason === 'non_essential'
-            && VH.filterAlert(toll, { mode: 'essential', speedKmh: 70, limit: 80 }).reason === 'non_essential',
-            'filterAlert (essential) drops no_park, rest_area, and toll clutter');
+            && VH.filterAlert(toll, { mode: 'essential', speedKmh: 70, limit: 80 }).reason === 'non_essential'
+            && VH.filterAlert(warnOnly, { mode: 'essential', speedKmh: 0, limit: 60 }).reason === 'non_essential'
+            && VH.filterAlert(warnOnly, { mode: 'all', speedKmh: 0, limit: 60 }).filtered === false,
+            'filterAlert (essential) drops no_park, rest_area, toll, and unidentified generic warning clutter');
         ok(VH.filterAlert(spdCam, { mode: 'essential', speedKmh: 45, limit: 60 }).reason === 'under_speed'
             && VH.filterAlert(spdCam, { mode: 'essential', speedKmh: 55, limit: 60 }).filtered === false
             && VH.filterAlert(spdCam, { mode: 'essential', speedKmh: null, limit: 60 }).filtered === false
@@ -1001,7 +1005,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.11'
+    ok(comp.version === '1.3.12'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -1017,7 +1021,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.11 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.12 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1390,6 +1394,13 @@ setInterval(() => {
             ok(roadSetCalls.some((c) => c.field === 'currentRoad' && c.val.elements[0].text === 'Nguyễn Văn Linh')
                 && roadBridge.status().road === 'Nguyễn Văn Linh',
                 'oem-bridge falls back to VietMap roadName when Guidance.currentRoad is empty');
+            // Self-echo protection: navcontroller echoing our pushed fallback road onto Guidance.currentRoad must not override a new VietMap road
+            if (guidRoadCb) guidRoadCb({ elements: [{ text: 'Nguyễn Văn Linh' }] });
+            roadBridge.update({ active: true, sliLimit: null, alert: { kind: 'no_park_stop', label: 'Cấm dừng - Cấm đỗ', dist: 180 }, speedKmh: 30, extNavActive: false, roadName: 'Đường Số 16' }, tR + 500);
+            await sleep(40);
+            ok(roadBridge.status().road === 'Đường Số 16'
+                && roadSetCalls.some((c) => c.field === 'currentRoad' && c.val.elements[0].text === 'Đường Số 16'),
+                'oem-bridge ignores self-echoed fallback road on Guidance.currentRoad when moving onto a new VietMap road');
             roadBridge.stop();
         }
 
@@ -1592,6 +1603,37 @@ setInterval(() => {
         const dCloseGone = BD.decideSigns(ctrlTl, null, false, tHys + 10700);
         ok(dCloseLive.oemInject.alert && dCloseLive.oemInject.alert.kind === 'tl_green' && dCloseGone.oemInject.alert === null,
             'KAFAS4 clears immediately on sentinel when car is <25m from traffic light');
+
+        // 4. Real-drive regression (21:07): "Tốc độ tiếp theo" never masks a red light, and green lights do not spam while cruising (>8 km/h)
+        BD._reset();
+        const tReg = tHys + 12000;
+        BD.vmhud.connected = true;
+        BD.vmhud.at = tReg;
+        BD.applyNavPayload({ nextRoad: 'Tốc độ tiếp theo', currentRoad: 'Đường Số 3', dist: 42 }, tReg);
+        BD.vmhud.alert = { type: 1, dist: 40, speed: null };
+        SC.onSpeed(BD.camState, { speedVehicleCentreOfGravity: 0 }, tReg);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 11, trafficLightPositionX: 29, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
+        }, tReg, () => {});
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 11, trafficLightPositionX: 29, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
+        }, tReg + 650, () => {});
+        const dAtFirstLight = BD.decideSigns(ctrlTl, null, false, tReg + 650);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 11, trafficLightPositionX: 25, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
+        }, tReg + 1000, () => {});
+        const dStoppedGreen = BD.decideSigns(ctrlTl, null, false, tReg + 1000);
+        SC.onSpeed(BD.camState, { speedVehicleCentreOfGravity: Math.round(25 / 0.015625) }, tReg + 1200);
+        const dCruisingGreen = BD.decideSigns(ctrlTl, null, false, tReg + 1200);
+        SC.onTrafficLight(BD.camState, {
+            trafficLightID: 13, trafficLightPositionX: 85, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
+        }, tReg + 1400, () => {});
+        const dCruisingRed = BD.decideSigns(ctrlTl, null, false, tReg + 1400);
+        ok(dAtFirstLight.alert === null && dAtFirstLight.oemInject.alert && dAtFirstLight.oemInject.alert.kind === 'tl_red'
+            && dStoppedGreen.oemInject.alert && dStoppedGreen.oemInject.alert.kind === 'tl_green'
+            && dCruisingGreen.oemInject.alert === null
+            && dCruisingRed.oemInject.alert && dCruisingRed.oemInject.alert.kind === 'tl_red',
+            'real-drive regression: "Tốc độ tiếp theo" is suppressed, green lights show only when stopped (<=8 km/h), and red lights show while cruising');
         BD._reset();
 
         // ---- 3g. LD_PRELOAD hook monitor, boot guards & 0xb51d hand-over ----
