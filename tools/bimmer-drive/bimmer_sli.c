@@ -47,13 +47,16 @@ static const uint16_t SVC_ADAS = 0xb51d;
 
 enum {
     METH_CUR_SEG_NG2 = 1,
+    METH_MATCH_NG = 20,
     METH_NAV_GRAPH = 21,
     METH_NAV_GRAPH_MAP_DATA = 23,
     METH_SYNC_NG = 25,
     METH_NAV_SYS_INFO = 26,
-    METH_SL_PROF_NG2 = 28
+    METH_SL_PROF_NG2 = 28,
+    METH_NAV_GRAPH_EXT = 44
 };
-static const long RESYNC_COOLDOWN_MS = 4000L;
+static const long RESYNC_COOLDOWN_MS = 3000L;
+static const int RESYNC_BURST_PACKETS = 6;
 
 /* CommonAPI::SomeIP::Message getters/mutator resolved dynamically from libCommonAPI-SomeIP.so.3.1.12 */
 typedef uint16_t (*msg_u16_fn)(const void *msg);
@@ -116,6 +119,7 @@ typedef struct {
     int cur_kmh;
     int next_kmh;
     int dist_m;
+    int tl_dist;
     int country_active;
     uint8_t c1;
     uint8_t c2;
@@ -126,24 +130,27 @@ static pthread_mutex_t g_trace_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_mark_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long g_sli_patched;
 static uint8_t g_last_ng_limit;
-static int g_pending_resync;
+static int g_resync_budget;
 static long g_last_resync_ms = -100000L;
 
-static int update_and_consume_resync(int active, uint8_t cur_ng, int can_consume) {
+static int update_and_consume_resync(int active, uint8_t cur_ng, int is_sync, int is_kill_all) {
     int fire = 0;
     pthread_mutex_lock(&g_state_mu);
+    if (is_kill_all) {
+        g_resync_budget = 0;
+    }
     if (!active || cur_ng == 0) {
         g_last_ng_limit = 0;
-        g_pending_resync = 0;
+        g_resync_budget = 0;
     } else {
         long now = mono_ms();
         if (g_last_ng_limit != 0 && g_last_ng_limit != cur_ng && now - g_last_resync_ms >= RESYNC_COOLDOWN_MS) {
-            g_pending_resync = 1;
+            g_resync_budget = RESYNC_BURST_PACKETS;
+            g_last_resync_ms = now;
         }
         g_last_ng_limit = cur_ng;
-        if (can_consume && g_pending_resync) {
-            g_pending_resync = 0;
-            g_last_resync_ms = now;
+        if (is_sync && !is_kill_all && g_resync_budget > 0) {
+            g_resync_budget--;
             fire = 1;
         }
     }
@@ -172,13 +179,13 @@ static void touch_marker(void) {
 
 static void read_sli_state(sli_state_t *out) {
     static long last_check_ms = -1000;
-    static sli_state_t cached = {0, 0, 0, 0, 0, 0, 0};
+    static sli_state_t cached = {0, 0, 0, 0, 0, 0, 0, 0};
 
     pthread_mutex_lock(&g_state_mu);
     long now = mono_ms();
     if (now - last_check_ms >= 50 || last_check_ms < 0) {
         last_check_ms = now;
-        sli_state_t next_st = {0, 0, 0, 0, 0, 0, 0};
+        sli_state_t next_st = {0, 0, 0, 0, 0, 0, 0, 0};
         struct stat st;
         if (stat(SLI_FILE, &st) == 0 && st.st_size > 0 && st.st_size < 256) {
             struct timespec rt;
@@ -201,6 +208,11 @@ static void read_sli_state(sli_state_t *out) {
                                 if (p) next_st.next_kmh = atoi(p + 5);
                                 p = strstr(buf, "dist=");
                                 if (p) next_st.dist_m = atoi(p + 5);
+                                p = strstr(buf, "tl=");
+                                if (p) {
+                                    int td = atoi(p + 3);
+                                    if (td > 0 && td <= 250) next_st.tl_dist = td;
+                                }
                                 if (next_st.cur_kmh >= 5 && next_st.cur_kmh <= 250) {
                                     next_st.active = 1;
                                 }
@@ -306,12 +318,32 @@ static void maybe_patch_message(const void *msg) {
 
     if (st.active && st.cur_kmh >= 5 && st.cur_kmh <= 250) {
         uint8_t cur_ng = encode_limit_ng(st.cur_kmh);
-        int is_sync = (meth == METH_SYNC_NG && len == 8 && buf[0] > 0);
-        int do_resync = update_and_consume_resync(1, cur_ng, is_sync);
+        int is_sync = (meth == METH_SYNC_NG && len == 8);
+        int is_kill_all = (is_sync && orig[6] == 4);
+        int do_resync = update_and_consume_resync(1, cur_ng, is_sync, is_kill_all);
         if (meth == METH_CUR_SEG_NG2 && len == 11) {
-            buf[10] = cur_ng;
+            if (orig[0] >= 0xfe) {
+                /* Off-map street/garage: bind to synthetic segment 1 pushed by oem-bridge and leave sliCarried=false */
+                buf[0] = 1;
+                buf[5] = 2;
+                buf[6] = 5;
+                buf[7] = 50;
+                buf[10] = cur_ng;
+                patched = 1;
+            } else {
+                buf[10] = cur_ng;
+                patched = 1;
+                sli_patched = 1;
+            }
+        } else if (meth == METH_MATCH_NG && len == 8 && orig[2] >= 0xfe) {
+            /* Off-map street/garage: match car onto synthetic segment 1 so KAFAS4 displays limit immediately */
+            buf[0] = 0;
+            buf[1] = 32;
+            buf[2] = 1;
+            buf[3] = 1;
+            buf[4] = 1;
+            buf[7] = 15;
             patched = 1;
-            sli_patched = 1;
         } else if (meth == METH_SL_PROF_NG2 && len == 10) {
             buf[0] = encode_limit_prof(st.cur_kmh);
             buf[3] = (st.next_kmh >= 5) ? encode_limit_prof(st.next_kmh) : 62;
@@ -323,13 +355,14 @@ static void maybe_patch_message(const void *msg) {
             patched = 1;
             sli_patched = 1;
         } else if (is_sync && do_resync) {
-            /* One-shot CRC mismatch asks KAFAS4 (0x5D) to request immediate NavGraph resync on limit change */
+            /* Burst CyclicCounter + CRC16 offset exceeds DedicatedResyncPackets so AdasMgu fires KILL_ALL & rebuilds Horizon */
+            buf[1] = (uint8_t)(orig[1] + 0x40);
             buf[2] ^= 0xff;
             buf[3] ^= 0xff;
             patched = 1;
         }
     } else {
-        (void)update_and_consume_resync(0, 0, 0);
+        (void)update_and_consume_resync(0, 0, 0, 0);
     }
 
     if (st.country_active) {
@@ -341,6 +374,20 @@ static void maybe_patch_message(const void *msg) {
             buf[6] = st.c1;
             buf[7] = st.c2;
             patched = 1;
+        } else if (meth == METH_NAV_GRAPH_EXT && len == 12) {
+            if (st.tl_dist > 0) {
+                /* Active camera traffic light ahead: supply signal-group & stop-line map attributes for SAS3 UCC/TLA */
+                buf[1] = 1; /* GENAU_1_SIGNALGRUPPE */
+                if (orig[2] == 0x03 && orig[3] >= 0xfe) {
+                    buf[2] = 0x00;
+                    buf[3] = 0x19; /* 25 stop-line reference offset */
+                }
+                patched = 1;
+            } else if (orig[1] == 6) {
+                /* Replace SIGNAL_NICHT_VERFUEGBAR (6) with SIGNAL_UNBEFUELLT (7) without fabricating blind junctions */
+                buf[1] = 7;
+                patched = 1;
+            }
         }
     }
 

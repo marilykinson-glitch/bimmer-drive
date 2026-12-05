@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.13';
+const VERSION = '1.3.14';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -91,7 +91,7 @@ const PREVIEW_LIMIT = 60;
 const SIGN_DEFAULTS = {
     mode: 'on', place: 'oem', show: 'both', side: 'right', hudSide: 'left', size: 'medium',
     source: 'auto', warn: '5', camera: 'on', probe: 'off', bmwmap: 'on',
-    empty: 'dashes', frontcam: 'on', minLimit: '10', tlaCountry: 'de', alertFilter: 'essential',
+    empty: 'dashes', frontcam: 'on', minLimit: '10', tlaCountry: 'de', tlaChime: 'on', alertFilter: 'essential',
 };
 const WARN_MAP = { off: null, '0': 0, '5': 5, '10': 10 };
 
@@ -920,7 +920,7 @@ function readControlState(app, now) {
         mode: saved.signMode, place: saved.signPlace, show: saved.signShow, empty: saved.signEmpty, frontcam: saved.signFrontcam,
         side: saved.signSide, hudSide: saved.signHudSide, size: saved.signSize, source: saved.signSource,
         camera: saved.signCamera, bmwmap: saved.signBmwMap, minLimit: saved.signMinLimit,
-        warn: saved.signWarn, probe: saved.signProbe, tlaCountry: saved.tlaCountry, alertFilter: saved.signAlertFilter,
+        warn: saved.signWarn, probe: saved.signProbe, tlaCountry: saved.tlaCountry, tlaChime: saved.tlaChime, alertFilter: saved.signAlertFilter,
         panelX: saved.signPanelX, panelY: saved.signPanelY,
         mapX: saved.signMapX, mapY: saved.signMapY,
         oemHudX: saved.signOemHudX, oemHudY: saved.signOemHudY,
@@ -955,6 +955,7 @@ function readControlState(app, now) {
         frontcam: sv.frontcam !== 'off',
         minLimit: Number(sv.minLimit) === 5 ? 5 : 10,
         tlaCountry: sv.tlaCountry === 'off' ? 'off' : sv.tlaCountry === 'us' ? 'us' : 'de',
+        tlaChime: sv.tlaChime === 'off' ? 'off' : 'on',
         alertFilter: vmHud.ALERT_FILTER_MODES.indexOf(sv.alertFilter) >= 0 ? sv.alertFilter : 'essential',
         warn: Object.prototype.hasOwnProperty.call(WARN_MAP, String(sv.warn)) ? WARN_MAP[String(sv.warn)] : 5,
         panelPos: pos('panelX', 'panelY'),
@@ -1006,6 +1007,96 @@ function ownSpeed(now) {
     const s = signsCam.speed(camState, now);
     if (s !== null) return s;
     return camState.speed !== null && camState.speed <= 3 && now - camState.speedAt < 60000 && now >= camState.speedAt ? camState.speed : null;
+}
+
+const TL_STOP_ARM_MS = 2000;
+const TL_GREEN_CHIME_CONFIRM_MS = 1350;
+const TL_PASS_LOCK_MS = 12000;
+const tlTracker = {
+    stoppedSince: 0,
+    redArmed: false,
+    greenAt: 0,
+    chimedForStop: false,
+    chimeSeq: 0,
+    passGreenUntil: 0,
+    passMaxDist: 0,
+};
+
+function resetTlTracker() {
+    tlTracker.stoppedSince = 0;
+    tlTracker.redArmed = false;
+    tlTracker.greenAt = 0;
+    tlTracker.chimedForStop = false;
+    tlTracker.chimeSeq = 0;
+    tlTracker.passGreenUntil = 0;
+    tlTracker.passMaxDist = 0;
+}
+
+function updateTrafficLightAssist(tlCand, spd, chimeOn, now) {
+    const hasSpd = spd !== null && spd !== undefined && Number.isFinite(Number(spd));
+    const v = hasSpd ? Number(spd) : null;
+    const isStopped = v !== null && v <= 2.0;
+
+    if (v !== null && v > 5.5) {
+        tlTracker.stoppedSince = 0;
+        tlTracker.redArmed = false;
+        tlTracker.chimedForStop = false;
+        tlTracker.greenAt = 0;
+    } else if (isStopped && tlTracker.stoppedSince === 0) {
+        tlTracker.stoppedSince = now;
+    }
+
+    if (!tlCand) {
+        tlTracker.greenAt = 0;
+        return { shownTl: null, rawTlDist: 0, chimeSeq: tlTracker.chimeSeq };
+    }
+
+    const color = Number(tlCand.color);
+    const dist = Number(tlCand.dist);
+
+    if ((color === 0 || color === 3) && tlTracker.stoppedSince > 0 && (now - tlTracker.stoppedSince) >= TL_STOP_ARM_MS) {
+        tlTracker.redArmed = true;
+        tlTracker.greenAt = 0;
+    } else if (color === 2) {
+        if (tlTracker.greenAt === 0) tlTracker.greenAt = now;
+        if (dist <= 145) {
+            if (tlTracker.passMaxDist === 0 || dist <= tlTracker.passMaxDist + 20 || now >= tlTracker.passGreenUntil) {
+                tlTracker.passMaxDist = Math.max(tlTracker.passMaxDist, dist + 15);
+            } else {
+                tlTracker.passMaxDist = dist + 15;
+            }
+            tlTracker.passGreenUntil = now + TL_PASS_LOCK_MS;
+        }
+        if (chimeOn && tlTracker.redArmed && !tlTracker.chimedForStop && isStopped
+            && (now - tlTracker.greenAt) >= TL_GREEN_CHIME_CONFIRM_MS) {
+            tlTracker.chimedForStop = true;
+            tlTracker.chimeSeq++;
+            log('tl: green-light drive-off chime (#' + tlCand.id + ' dist=' + dist + 'm)');
+        }
+    } else {
+        tlTracker.greenAt = 0;
+    }
+
+    if (now < tlTracker.passGreenUntil) {
+        if (dist > tlTracker.passMaxDist + 25) {
+            /* New intersection much further ahead: unlock immediately */
+            tlTracker.passGreenUntil = 0;
+            tlTracker.passMaxDist = 0;
+        } else if (v !== null && v > 3.0) {
+            /* Rolling through an intersection that already turned green: block false red/yellow lamp flicker */
+            return { shownTl: null, rawTlDist: 0, chimeSeq: tlTracker.chimeSeq };
+        }
+    }
+
+    if (color === 2 && v !== null && v > 8) {
+        return { shownTl: null, rawTlDist: dist <= 250 ? dist : 0, chimeSeq: tlTracker.chimeSeq };
+    }
+
+    return {
+        shownTl: dist <= 130 ? tlCand : null,
+        rawTlDist: dist <= 250 ? dist : 0,
+        chimeSeq: tlTracker.chimeSeq,
+    };
 }
 
 function tlLabel(color) {
@@ -1117,19 +1208,26 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
     const tlDropGrace = !!(tlRaw && !tlRaw.active && tlRaw.lostAt
         && now >= tlRaw.lostAt && (now - tlRaw.lostAt) < signsCam.TL_DROP_GRACE_MS
         && tlGood && Number(tlGood.dist) >= signsCam.TL_CLOSE_CLEAR_M);
-    const tlFresh = (isOemNative && d.on && !placing && d.tlaCountry !== 'off'
+    const tlCandidate = (isOemNative && d.on && !placing && d.tlaCountry !== 'off'
         && (tlRawLive || tlDropGrace)
         && tlConfirmed
         && now >= tlGood.at - 2000 && (now - tlGood.at) < signsCam.TL_GOOD_HOLD_MS
-        && Number(tlGood.dist) > 0 && Number(tlGood.dist) <= 130
+        && Number(tlGood.dist) > 0 && Number(tlGood.dist) <= 145
         && Number(tlGood.quality) >= 8
-        && Number(tlGood.color) >= 0 && Number(tlGood.color) <= 3
-        && !(spd !== null && spd > 8 && Number(tlGood.color) === 2)) ? tlGood : null;
+        && Number(tlGood.color) >= 0 && Number(tlGood.color) <= 3) ? tlGood : null;
+    const chimeEnabled = !!(isOemNative && d.on && !placing && d.tlaCountry !== 'off' && d.tlaChime !== 'off');
+    const tlaOut = (isOemNative && d.on && !placing && d.tlaCountry !== 'off')
+        ? updateTrafficLightAssist(tlCandidate, spd, chimeEnabled, now)
+        : { shownTl: null, rawTlDist: 0, chimeSeq: tlTracker.chimeSeq };
+    const tlFresh = tlaOut.shownTl;
     const oemInject = {
         active: isOemNative && d.on,
         sliLimit: vmSliLimit,
         sliNext: vmSliLimit && vmhudFresh && vmhud.next ? vmhud.next : null,
         sliNextDist: vmSliLimit && vmhudFresh && vmhud.nextDist ? vmhud.nextDist : null,
+        tlDist: tlaOut.rawTlDist || 0,
+        chimeEnabled: chimeEnabled,
+        chimeSeq: tlaOut.chimeSeq,
         alert: (d.alertFilter === 'off') ? null : ((isOemNative && d.on && !placing && alert) ? {
             kind: alertKind || 'camera',
             label: vmHud.alertHint(alert) || 'Camera phía trước',
@@ -1715,6 +1813,7 @@ module.exports = {
         liveControl = null; liveControlDir = null; labelSeq = null;
         renderer.targetSizes = {};
         camState.speed = null; camState.speedAt = 0; camState.stillAt = 0;
+        resetTlTracker();
         if (camState.tl) {
             Object.assign(camState.tl, { ready: false, active: false, id: null, dist: null, color: null, status: null, arrow: null, quality: null, good: null, lostAt: 0, at: 0, events: 0, error: null });
         }

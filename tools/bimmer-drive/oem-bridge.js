@@ -176,9 +176,11 @@ function encodeProfileEnum(kmh) {
     return v ? '_' + v : 'SIGNAL_NICHT_VERFUEGBAR';
 }
 
-function buildAdasPayloads(limitKmh, nextKmh, nextDistM, seq) {
+function buildAdasPayloads(limitKmh, nextKmh, nextDistM, seq, fixedIdx) {
     const s = Math.max(0, Math.round(Number(seq) || 0));
-    const idx = (s % 250) + 1;
+    const idx = (fixedIdx !== undefined && fixedIdx !== null)
+        ? Math.max(1, Math.min(250, Math.round(Number(fixedIdx)) || 1))
+        : ((s % 250) + 1);
     const cnt = (s % 14) + 1;
     const hasCur = roundLimit5(limitKmh) > 0;
     const hasNext = roundLimit5(nextKmh) > 0;
@@ -439,6 +441,7 @@ function createOemBridge(opts) {
         countryPushes: 0,
         countryError: null,
         sliCarried: false,
+        chimeCount: 0,
         hooks: null,
     };
 
@@ -457,6 +460,10 @@ function createOemBridge(opts) {
     let adasPx = null;
     let pmgPx = null;
     let guidPx = null;
+    let gongPx = null;
+    let gongInitStarted = false;
+    let lastChimeSeq = 0;
+    let gongHandleSeq = 0;
 
     let seq = 0;
     let sliBusy = false;
@@ -612,10 +619,60 @@ function createOemBridge(opts) {
         Promise.all(jobs).then(() => { initInFlight = false; }, () => { initInFlight = false; });
     }
 
+    function initGongProxy() {
+        if (stopped || !hub || gongPx || gongInitStarted) return Promise.resolve(null);
+        gongInitStarted = true;
+        return buildProxy('oem_gong', {
+            iface: 'de.bmw.infotainment.gp.gongplayer.IGPCommand',
+            instances: '*',
+            methods: ['requestGong'],
+        }, (insts) => (insts.indexOf('1') >= 0 ? '1' : insts[0])).then((p) => {
+            gongPx = p;
+            log('oem: GongPlayer IGPCommand proxy ready');
+            return p;
+        }).catch(() => {
+            gongInitStarted = false;
+            return null;
+        });
+    }
+
+    function playGreenChime() {
+        const send = (p) => {
+            if (!p || stopped) return;
+            const handle = (gongHandleSeq++ % 16) + 1;
+            const namedArgs = {
+                location: 0,
+                identifier: 77,
+                handle: handle,
+                duration: 'SINGLE',
+                type: 'SAMPLE_GONG',
+                distance: 0,
+                angle: 0,
+            };
+            const numArgs = {
+                location: 0,
+                identifier: 77,
+                handle: handle,
+                duration: 0,
+                type: 16,
+                distance: 0,
+                angle: 0,
+            };
+            hub.nativeTick(() => p.callMethod('requestGong', namedArgs))
+                .catch(() => hub.nativeTick(() => p.callMethod('requestGong', numArgs)))
+                .then(() => {
+                    st.chimeCount++;
+                    log('oem: green-light drive-off chime played');
+                }, () => {});
+        };
+        if (gongPx) send(gongPx);
+        else initGongProxy().then(send);
+    }
+
     function pushAdas(limitKmh, nextKmh, nextDistM, now) {
         if (!adasPx || !st.adasUp || sliBusy) return;
         sliBusy = true;
-        const payload = buildAdasPayloads(limitKmh, nextKmh, nextDistM, ++seq);
+        const payload = buildAdasPayloads(limitKmh, nextKmh, nextDistM, ++seq, 1);
         const normLimit = roundLimit5(limitKmh) || null;
         const normNext = roundLimit5(nextKmh) || null;
         hub.nativeTick(() => Promise.all([
@@ -779,10 +836,13 @@ function createOemBridge(opts) {
         });
     }
 
-    function syncSliFile(lim, nxt, ndist, wantCountry, t) {
+    function syncSliFile(lim, nxt, ndist, wantCountry, tlDist, t) {
         if (lim || wantCountry) {
+            const tlVal = (Number.isFinite(Number(tlDist)) && Number(tlDist) > 0 && Number(tlDist) <= 250)
+                ? Math.round(Number(tlDist)) : 0;
             const fKey = 'cur=' + (lim || 0) + ' next=' + (nxt || 0) + ' dist=' + (ndist || 0)
-                + ' country=' + (wantCountry ? wantCountry.toUpperCase() : '-') + '\n';
+                + ' country=' + (wantCountry ? wantCountry.toUpperCase() : '-')
+                + (tlVal ? ' tl=' + tlVal : '') + '\n';
             if (fKey !== sliFileKey || t - lastSliFileAt >= SLI_FILE_REFRESH_MS) {
                 try {
                     writeAtomic(sliFile, fKey);
@@ -819,7 +879,7 @@ function createOemBridge(opts) {
         }
 
         if (!needAdas) {
-            syncSliFile(0, 0, 0, null, t);
+            syncSliFile(0, 0, 0, null, 0, t);
             clearAdas(t);
             if (activeUid) sendClearAlert(true);
             countrySent = null;
@@ -830,6 +890,11 @@ function createOemBridge(opts) {
         }
 
         initProxies(t);
+        if (w.chimeEnabled) initGongProxy();
+        if (Number.isFinite(Number(w.chimeSeq)) && Number(w.chimeSeq) > lastChimeSeq) {
+            lastChimeSeq = Number(w.chimeSeq);
+            playGreenChime();
+        }
 
         /* 0. KAFAS4 Traffic Light Country Unlock (`0xb51d` `navigationSystemInformation`) */
         if (wantCountry) {
@@ -843,8 +908,10 @@ function createOemBridge(opts) {
             st.countryError = null;
         }
 
+        const tlDist = w.tlDist ? Math.max(0, Math.round(Number(w.tlDist))) : 0;
+
         if (!active) {
-            syncSliFile(0, 0, 0, wantCountry, t);
+            syncSliFile(0, 0, 0, wantCountry, tlDist, t);
             clearAdas(t);
             if (activeUid) sendClearAlert(true);
             return;
@@ -855,7 +922,7 @@ function createOemBridge(opts) {
         const nxt = roundLimit5(w.sliNext) || null;
         const ndist = w.sliNextDist ? Math.max(0, Math.round(Number(w.sliNextDist))) : 0;
 
-        syncSliFile(lim, nxt, ndist, wantCountry, t);
+        syncSliFile(lim, nxt, ndist, wantCountry, tlDist, t);
         /* While the hook in HBAdasMgu is patching AdasMgu's own messages it carries the limit inside
            the real segment (street type, lanes, radius). Our own setValue would overwrite that with a
            made-up segment once a second, so it only runs while the hook is not doing the job. */

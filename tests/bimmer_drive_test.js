@@ -158,14 +158,17 @@ function ok(cond, msg) {
     sh.back();
     ok(sh.group === null && sh.focus === 1, 'Back from group restores top-level focus');
 
-    // Open group 2 ("Biển báo tốc độ"): signWarn is hidden in default OEM mode (6 rows) and shown in map overlay mode (7 rows)
+    // Open group 2 ("Biển báo tốc độ"): OEM mode shows tlaChime & hides signWarn (7 rows); turning tlaCountry=off hides tlaChime (6 rows); map mode shows signWarn & hides tlaChime (7 rows)
     sh.focus = 2;
     sh.choose();
     const oemSignRows = sh.rows().length;
+    mockSettings.set('tlaCountry', 'off');
+    const oemNoTlaRows = sh.rows().length;
+    mockSettings.set('tlaCountry', 'de');
     mockSettings.set('signPlace', 'map');
     const mapSignRows = sh.rows().length;
-    ok(sh.group === 'Biển báo tốc độ' && oemSignRows === 6 && mapSignRows === 7,
-        'Speed sign group hides overlay-only signWarn in OEM mode (6 rows) and shows it in map mode (7 rows)');
+    ok(sh.group === 'Biển báo tốc độ' && oemSignRows === 7 && oemNoTlaRows === 6 && mapSignRows === 7,
+        'Speed sign group dynamically toggles tlaChime (OEM+TLA) and signWarn (map overlay)');
     mockSettings.set('signPlace', 'oem');
     sh.back();
 
@@ -691,7 +694,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.13' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.13 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.14' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.14 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -699,7 +702,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.13', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.14', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -1013,7 +1016,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.13'
+    ok(comp.version === '1.3.14'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -1029,7 +1032,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.13 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.14 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1159,9 +1162,10 @@ setInterval(() => {
             vmhud: { connected: true, transport: 'usb', at: new Date(tNow).toISOString(), ago_ms: 100, alert_filtered: { label: 'Cấm dừng - Cấm đỗ', reason: 'non_essential' } },
             camera: {}, bmwmap: {}, shown: [], vmc: {},
         }, { signMode: 'on', signEmpty: 'dashes' });
-        ok(appManifest.version === '1.3.13' && filterSetting && filterSetting.default === 'essential'
+        ok(appManifest.version === '1.3.14' && filterSetting && filterSetting.default === 'essential'
+            && appManifest.settings.some((x) => x.key === 'tlaChime' && x.default === 'on')
             && filterRep.lines.some((l) => l.text.indexOf('Đã lọc gọn: Cấm dừng - Cấm đỗ') === 0),
-            'apps/bimmer_drive/app.json v1.3.13 includes signAlertFilter=essential and signReport logs filtered alerts');
+            'apps/bimmer_drive/app.json v1.3.14 includes signAlertFilter=essential, tlaChime=on, and signReport logs filtered alerts');
         BD.vmhud.navAlert = { kind: 'toll_etc', ignored: false, dist: 310, text: 'Trạm thu phí ETC', at: tNow - 10000 };
         const dExpired = BD.decideSigns(ctrlOemPlus, null, false, tNow);
         ok(dExpired.alert === null && dExpired.panelAlert.visible === false && dExpired.mapAlert.visible === false && dExpired.hudAlert.visible === false,
@@ -1852,6 +1856,104 @@ setInterval(() => {
             && updsLate[0].at - addsEarly[0].at >= 20,
             'oem-bridge waits addUpdateDelayMs between addEventsOnRoute and updateEventsOnRoute');
         dBridge.stop();
+
+        // ---- 3h. v1.3.14: Off-map fixed segment 1, tl=<m> in sli file, green-light chime & pass-through lock ----
+        {
+            const gongCalls = [];
+            const gSet = [];
+            const gHub = {
+                nativeTick: (fn) => Promise.resolve().then(fn),
+                generateTarget: (k, entry) => Promise.resolve({ name: entry.iface, instances: k === 'oem_pmg' ? { Main_Instance: 128 } : { 1: 1 } }),
+                getBinding: () => ({
+                    buildProxy: (cfg) => Promise.resolve({
+                        init: () => Promise.resolve(),
+                        isAvailable: () => true,
+                        subscribeToAvailability: () => {},
+                        subscribe: () => Promise.resolve(),
+                        getValue: () => Promise.resolve({ guidanceState: 'INACTIVE' }),
+                        setValue: (field, val) => { gSet.push({ field, val }); return Promise.resolve(); },
+                        callMethod: (m, args) => { gongCalls.push({ iface: cfg.name, m, args }); return Promise.resolve(); },
+                    }),
+                }),
+            };
+            const gSliPath = path.join(runDir, 'sli-v1314-test');
+            const gBridge = OB.createOemBridge({
+                someipHub: gHub, run: runDir, sliFile: gSliPath, addUpdateDelayMs: 0, log: () => {},
+            });
+            const tG = 500000;
+            gBridge.update({ active: true, sliLimit: 50, country: 'de', tlDist: 69, chimeEnabled: true, chimeSeq: 0, speedKmh: 0 }, tG);
+            await sleep(25);
+            gBridge.update({ active: true, sliLimit: 50, country: 'de', tlDist: 69, chimeEnabled: true, chimeSeq: 1, speedKmh: 0 }, tG + 100);
+            await sleep(25);
+            ok(fs.readFileSync(gSliPath, 'utf8') === 'cur=50 next=0 dist=0 country=DE tl=69\n',
+                'v1.3.14 oem-bridge writes tl=69 to /run/bimmer-drive/sli for NavGraphExtended TLA map patching');
+            const ngPush = gSet.find((c) => c.field === 'navGraph');
+            const csPush = gSet.find((c) => c.field === 'currentSegmentNavGraph2');
+            ok(ngPush && ngPush.val.indexSegmentNavGraph === 1 && csPush && csPush.val.indexPresentSegmentNavGraph2 === 1,
+                'v1.3.14 oem-bridge off-map fallback binds segment index=1 matching bimmer_sli.c matchNavigationGraph');
+            ok(gongCalls.some((c) => c.m === 'requestGong' && c.args.type === 'SAMPLE_GONG' && c.args.duration === 'SINGLE')
+                && gBridge.status().chimeCount === 1,
+                'v1.3.14 oem-bridge plays single BMW Gong chime via IGPCommand when chimeSeq increments');
+            gBridge.stop();
+
+            // Verify decideSigns green-light drive-off chime & pass-through red-flicker suppression
+            BD._reset();
+            const mkCtrl = (spd, chime) => ({
+                signDesired: {
+                    on: true, place: 'oem', show: 'both', side: 'right', hudSide: 'left', size: 'medium',
+                    source: 'vietmap', vmhud: true, camera: true, probe: false, bmwMap: true,
+                    empty: 'dashes', frontcam: true, minLimit: 10, tlaCountry: 'de', tlaChime: chime || 'on',
+                    alertFilter: 'essential', warn: 5,
+                },
+                pvFresh: false, pvDrag: null, appSpeed: spd,
+            });
+            const setTl = (id, color, dist, q, since, at) => {
+                Object.assign(BD.camState.tl, {
+                    ready: true, active: true, id, color, status: 0, dist, quality: q, at,
+                    good: { id, color, status: 0, dist, quality: q, since, at },
+                });
+            };
+            const t0 = 600000;
+            // Stop at red light #24 @ 69m for 3s -> arms red stop
+            setTl(24, 0, 69, 10, t0 - 1000, t0);
+            BD.decideSigns(mkCtrl(0), null, false, t0);
+            setTl(24, 0, 69, 10, t0 - 1000, t0 + 2500);
+            const rArmed = BD.decideSigns(mkCtrl(0), null, false, t0 + 2500);
+            ok(rArmed.oemInject.alert && rArmed.oemInject.alert.kind === 'tl_red' && rArmed.oemInject.chimeSeq === 0,
+                'v1.3.14 shows tl_red while stopped at red light without premature chime');
+
+            // 1.2s transient green flicker (like 08:05:53 #24) must NOT chime
+            setTl(24, 2, 69, 10, t0 + 3000, t0 + 3600);
+            BD.decideSigns(mkCtrl(0), null, false, t0 + 3600);
+            setTl(24, 2, 69, 10, t0 + 3000, t0 + 4700);
+            const rBlip = BD.decideSigns(mkCtrl(0), null, false, t0 + 4700);
+            ok(rBlip.oemInject.chimeSeq === 0, 'v1.3.14 rejects <1.35s transient green flicker from chiming');
+
+            // Back to red briefly, then real green held >= 1.35s while still stopped -> chimes once!
+            setTl(24, 0, 69, 10, t0 + 4800, t0 + 5300);
+            BD.decideSigns(mkCtrl(0), null, false, t0 + 5300);
+            setTl(24, 2, 69, 10, t0 + 6000, t0 + 6600);
+            BD.decideSigns(mkCtrl(0), null, false, t0 + 6600);
+            setTl(24, 2, 69, 10, t0 + 6000, t0 + 8050);
+            const rChime1 = BD.decideSigns(mkCtrl(0), null, false, t0 + 8050);
+            const rChime2 = BD.decideSigns(mkCtrl(0), null, false, t0 + 9000);
+            ok(rChime1.oemInject.chimeSeq === 1 && rChime2.oemInject.chimeSeq === 1
+                && rChime1.oemInject.alert && rChime1.oemInject.alert.kind === 'tl_green',
+                'v1.3.14 fires green-light drive-off chime exactly once per stop after >=1.35s green confirmation');
+
+            // Driver accelerates through intersection (spd=12 km/h) and camera flickers red (#24 @ 55m): must be suppressed!
+            setTl(24, 0, 55, 10, t0 + 9200, t0 + 9800);
+            const rPassFlicker = BD.decideSigns(mkCtrl(12), null, false, t0 + 9800);
+            ok(rPassFlicker.oemInject.alert === null,
+                'v1.3.14 pass-through lock suppresses false tl_red flicker while accelerating through green intersection');
+
+            // New distant red light ahead (#25 @ 120m > passMaxDist + 25): unlocks immediately!
+            setTl(25, 0, 120, 10, t0 + 10000, t0 + 10600);
+            const rNextLight = BD.decideSigns(mkCtrl(25), null, false, t0 + 10600);
+            ok(rNextLight.oemInject.alert && rNextLight.oemInject.alert.kind === 'tl_red' && rNextLight.oemInject.alert.dist === 120,
+                'v1.3.14 pass-through lock unlocks cleanly when approaching a new distant red light ahead');
+            BD._reset();
+        }
 
         if (availCb) availCb(false);
         bridge.stop();
