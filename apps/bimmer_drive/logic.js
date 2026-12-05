@@ -556,8 +556,11 @@ function signReport(st, s) {
     const shown = st.shown || [];
     const oem = st.oem || null;
     const place = (s && s.signPlace) || (st.settings && st.settings.place) || 'oem';
-    const isOemNative = place !== 'map';
-    if (isOemNative) {
+    const isOemNative = place === 'oem' || place === 'oem_plus';
+    const isDirect = place === 'direct';
+    if (isDirect) {
+        lines.push({ text: 'Chế độ Trực tiếp: vẽ tức thì (<0,1s) đúng vị trí gốc BMW + cảnh báo cam OEM', kind: 'go' });
+    } else if (isOemNative) {
         if (oem) {
             const adasTxt = oem.adasUp
                 ? (oem.sliLimit ? 'đang bơm ' + oem.sliLimit + ' km/h' : 'SLI sẵn sàng')

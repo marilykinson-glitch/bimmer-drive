@@ -694,7 +694,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.16' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.16 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.17' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.17 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -702,7 +702,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.16', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.17', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -1016,7 +1016,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.16'
+    ok(comp.version === '1.3.17'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -1032,7 +1032,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.16 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.17 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1162,10 +1162,10 @@ setInterval(() => {
             vmhud: { connected: true, transport: 'usb', at: new Date(tNow).toISOString(), ago_ms: 100, alert_filtered: { label: 'Cấm dừng - Cấm đỗ', reason: 'non_essential' } },
             camera: {}, bmwmap: {}, shown: [], vmc: {},
         }, { signMode: 'on', signEmpty: 'dashes' });
-        ok(appManifest.version === '1.3.16' && filterSetting && filterSetting.default === 'essential'
+        ok(appManifest.version === '1.3.17' && filterSetting && filterSetting.default === 'essential'
             && appManifest.settings.some((x) => x.key === 'tlaChime' && x.default === 'on')
             && filterRep.lines.some((l) => l.text.indexOf('Đã lọc gọn: Cấm dừng - Cấm đỗ') === 0),
-            'apps/bimmer_drive/app.json v1.3.16 includes signAlertFilter=essential, tlaChime=on, and signReport logs filtered alerts');
+            'apps/bimmer_drive/app.json v1.3.17 includes signAlertFilter=essential, tlaChime=on, and signReport logs filtered alerts');
         BD.vmhud.navAlert = { kind: 'toll_etc', ignored: false, dist: 310, text: 'Trạm thu phí ETC', at: tNow - 10000 };
         const dExpired = BD.decideSigns(ctrlOemPlus, null, false, tNow);
         ok(dExpired.alert === null && dExpired.panelAlert.visible === false && dExpired.mapAlert.visible === false && dExpired.hudAlert.visible === false,
@@ -2010,6 +2010,29 @@ setInterval(() => {
             await sleep(25);
             ok(clSets.length === clAfterPush, 'v1.3.16 closed-loop active-segment refresh goes silent once clusterLimit matches sliLimit');
             clBridge.stop();
+
+            // v1.3.17: `direct` mode renders sign directly onto panel (516,542) + hud (110,324) in <20ms while keeping OEM 0xfb35 camera alerts & green chime
+            BD._reset();
+            BD.vmhud.connected = true;
+            BD.vmhud.limit = 50;
+            BD.vmhud.at = 700000;
+            BD.vmhud.alert = { type: 1, dist: 220, speed: 50 };
+            const dDirect = BD.decideSigns({
+                signDesired: {
+                    on: true, place: 'direct', show: 'both', side: 'right', hudSide: 'left', size: 'medium',
+                    source: 'vietmap', vmhud: true, camera: true, probe: false, bmwMap: true,
+                    empty: 'dashes', frontcam: true, minLimit: 10, tlaCountry: 'de', tlaChime: 'on', tlaCard: 'off',
+                    alertFilter: 'essential', warn: 5,
+                },
+                pvFresh: false, pvDrag: null, appSpeed: 48,
+            }, null, false, 700000);
+            ok(dDirect.limit === 50 && dDirect.symbol === 50
+                && dDirect.panel.visible === true && dDirect.panel.x === 516 && dDirect.panel.y === 542
+                && dDirect.hud.visible === true && dDirect.hud.x === 110 && dDirect.hud.y === 324
+                && dDirect.map.visible === false && dDirect.oemInject.sliLimit === null
+                && dDirect.oemInject.alert && dDirect.oemInject.alert.kind === 'speed',
+                'v1.3.17 direct mode renders instant sign on OEM panel & HUD coordinates while keeping 0xfb35 camera alerts');
+            BD._reset();
         }
 
         if (availCb) availCb(false);

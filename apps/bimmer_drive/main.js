@@ -636,7 +636,7 @@ mgu.run({
                 const s = cfg();
                 if (s.signPlace === 'oem') return;
                 const isOem = s.signPlace !== 'map', st = readStatus(Date.now());
-                const hs = UI.hitSign(x, y, s.signPlace === 'oem', hudTargetOf(st));
+                const hs = UI.hitSign(x, y, s.signPlace === 'oem' || s.signPlace === 'direct', hudTargetOf(st));
                 if (!hs) return;
                 signEditing = hs.target;
                 const g = L.signGeometry(st, s, hs.target);
@@ -660,7 +660,7 @@ mgu.run({
                     const s = cfg();
                     if (s.signPlace === 'oem') return false;
                     const st = readStatus(Date.now());
-                    const hs = UI.hitSign(x, y, false, hudTargetOf(st));
+                    const hs = UI.hitSign(x, y, s.signPlace === 'direct', hudTargetOf(st));
                     if (!hs) return false;
                     const g = L.signGeometry(st, s, hs.target);
                     const grab = Math.max(g.size, 90);
@@ -687,7 +687,7 @@ mgu.run({
             }
             if (dragSign) {
                 if (phase === 'move' || phase === 'end') {
-                    const P = UI.signPics(cfg().signPlace === 'oem')[dragSign.t];
+                    const P = UI.signPics(cfg().signPlace === 'oem' || cfg().signPlace === 'direct')[dragSign.t];
                     const ht = dragSign.t === 'hud' ? hudTargetOf(readStatus(Date.now())) : null;
                     const k = ht ? P.k * (UI.SIGN_TARGETS.hud.w / ht.w) : P.k;
                     const tx = (x - P.x) / k, ty = (y - P.y) / k;

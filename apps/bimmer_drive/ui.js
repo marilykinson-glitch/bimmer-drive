@@ -266,8 +266,9 @@ function drawPosition(cv, G, t, v, act) {
     if (!isPureOem && v.posMode === 'sign') {
         const place = v.signPlace || 'oem';
         const isPureOem = place === 'oem';
-        const pics = signPics(isPureOem);
-        const clTg = isPureOem ? 'panel' : 'map';
+        const usePanel = place === 'oem' || place === 'direct';
+        const pics = signPics(usePanel);
+        const clTg = usePanel ? 'panel' : 'map';
         cv.text(isPureOem
             ? 'Chế độ Nguyên bản BMW tự đặt biển tốc độ & camera đúng vị trí gốc của xe (giữ nguyên TPMS, mở khóa HUD).'
             : v.signDragging ? 'Đang kéo biển trực tiếp trên đồng hồ · thả tay để lưu' : 'Kéo icon VietMap / biển tốc độ bằng ngón tay hoặc chạm vào khung Đồng hồ / HUD bên dưới để đặt tâm.',
