@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.15';
+const VERSION = '1.3.16';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -1227,11 +1227,13 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
         dist: tlFresh.dist,
         color: Number(tlFresh.color),
     } : null;
+    const clusterMapFresh = !!(camState.map && camState.map.at && now >= camState.map.at - 2000 && (now - camState.map.at) < 5000);
     const oemInject = {
         active: isOemNative && d.on,
         sliLimit: vmSliLimit,
         sliNext: vmSliLimit && vmhudFresh && vmhud.next ? vmhud.next : null,
         sliNextDist: vmSliLimit && vmhudFresh && vmhud.nextDist ? vmhud.nextDist : null,
+        clusterLimit: clusterMapFresh ? (camState.map.limit || 0) : null,
         tlDist: tlaOut.rawTlDist || 0,
         tlState: tlState,
         chimeEnabled: chimeEnabled,

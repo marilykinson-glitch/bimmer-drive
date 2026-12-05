@@ -6,7 +6,7 @@ Kho ứng dụng thế hệ mới hợp nhất cụm hiển thị **Đồng hồ
 
 ## 1. Các thành phần trong kho (`mgu-repo.json`)
 
-### 1.1. `Camera & VietMap` (`bimmer_drive` + trợ thủ `bimmer-drive` `1.3.15`)
+### 1.1. `Camera & VietMap` (`bimmer_drive` + trợ thủ `bimmer-drive` `1.3.16`)
 Hợp nhất **3 ứng dụng & 3 dịch vụ chạy ngầm trước đây** (`Camera xi nhan` + `Biển báo VietMap` + `VietMap trên đồng hồ`) vào **1 ứng dụng giao diện 5 tab** và **1 dịch vụ gốc duy nhất**:
 
 * **Camera gương theo xi nhan & Camera trước AR dẫn đường:**

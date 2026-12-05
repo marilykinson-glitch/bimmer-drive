@@ -694,7 +694,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.15' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.15 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.16' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.16 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -702,7 +702,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.15', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.16', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -1016,7 +1016,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.15'
+    ok(comp.version === '1.3.16'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -1032,7 +1032,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.15 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.16 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1162,10 +1162,10 @@ setInterval(() => {
             vmhud: { connected: true, transport: 'usb', at: new Date(tNow).toISOString(), ago_ms: 100, alert_filtered: { label: 'Cấm dừng - Cấm đỗ', reason: 'non_essential' } },
             camera: {}, bmwmap: {}, shown: [], vmc: {},
         }, { signMode: 'on', signEmpty: 'dashes' });
-        ok(appManifest.version === '1.3.15' && filterSetting && filterSetting.default === 'essential'
+        ok(appManifest.version === '1.3.16' && filterSetting && filterSetting.default === 'essential'
             && appManifest.settings.some((x) => x.key === 'tlaChime' && x.default === 'on')
             && filterRep.lines.some((l) => l.text.indexOf('Đã lọc gọn: Cấm dừng - Cấm đỗ') === 0),
-            'apps/bimmer_drive/app.json v1.3.15 includes signAlertFilter=essential, tlaChime=on, and signReport logs filtered alerts');
+            'apps/bimmer_drive/app.json v1.3.16 includes signAlertFilter=essential, tlaChime=on, and signReport logs filtered alerts');
         BD.vmhud.navAlert = { kind: 'toll_etc', ignored: false, dist: 310, text: 'Trạm thu phí ETC', at: tNow - 10000 };
         const dExpired = BD.decideSigns(ctrlOemPlus, null, false, tNow);
         ok(dExpired.alert === null && dExpired.panelAlert.visible === false && dExpired.mapAlert.visible === false && dExpired.hudAlert.visible === false,
@@ -1958,6 +1958,58 @@ setInterval(() => {
             ok(rNextLight.oemInject.alert === null && rNextLight.oemInject.tlState && rNextLight.oemInject.tlState.kind === 'tl_red' && rNextLight.oemInject.tlState.dist === 120 && rNextLight.oemInject.tlDist === 120,
                 'v1.3.15 pass-through lock unlocks cleanly when approaching a new distant red light ahead');
             BD._reset();
+
+            // v1.3.16: Hook monitor seg=<u8> parsing & closed-loop active-segment SLI override
+            const segMarker = path.join(hkDir, 'sli-seg.hook');
+            const segEnv = path.join(hkDir, 'sli-seg.env');
+            fs.writeFileSync(segEnv, 'LD_PRELOAD=/lib.so\n');
+            fs.writeFileSync(segMarker, 'pid=' + process.pid + ' n=120 seg=103\n');
+            const segMon = OB.createHookMonitor({ envFile: segEnv, markerFile: segMarker, alive: () => true, checkMs: 0 });
+            const segPoll = segMon.poll(1000);
+            ok(segPoll.loaded === true && segPoll.seg === 103, 'v1.3.16 createHookMonitor parses active segment index seg=103');
+
+            const clSets = [];
+            const clHub = {
+                nativeTick: (fn) => Promise.resolve().then(fn),
+                generateTarget: (k, entry) => Promise.resolve({ name: entry.iface, instances: k === 'oem_pmg' ? { Main_Instance: 128 } : { 1: 1 } }),
+                getBinding: () => ({
+                    buildProxy: () => Promise.resolve({
+                        init: () => Promise.resolve(),
+                        isAvailable: () => true,
+                        subscribeToAvailability: () => {},
+                        subscribe: () => Promise.resolve(),
+                        getValue: () => Promise.resolve({ guidanceState: 'INACTIVE' }),
+                        setValue: (field, val) => { clSets.push({ field, val }); return Promise.resolve(); },
+                        callMethod: () => Promise.resolve(),
+                    }),
+                }),
+            };
+            const clSt = { requested: true, loaded: true, carrying: true, confirmed: true, disabled: false, seg: 103 };
+            const clBridge = OB.createOemBridge({
+                someipHub: clHub, run: runDir, sliFile: path.join(runDir, 'sli-cl-test'),
+                iconsDir: path.join(tmp, 'icons-cl-test'),
+                iconHook: fakeMon(iconSt), sliHook: fakeMon(clSt), log: () => {},
+            });
+            // Steady-state matching clusterLimit === sliLimit (50 === 50): zero setValue traffic
+            clBridge.update({ active: true, sliLimit: 50, clusterLimit: 50, country: null }, 10000);
+            await sleep(25);
+            clBridge.update({ active: true, sliLimit: 50, clusterLimit: 50, country: null }, 11500);
+            await sleep(25);
+            const clBeforeChange = clSets.length;
+            // Limit changes 50 -> 60 while cluster still shows 50 on active seg 103 -> pushes 103, 104, 105 immediately!
+            clBridge.update({ active: true, sliLimit: 60, clusterLimit: 50, country: null }, 12000);
+            await sleep(25);
+            const navPushes = clSets.filter((c) => c.field === 'navGraph');
+            ok(clBeforeChange === 0 && navPushes.length === 3
+                && navPushes[0].val.indexSegmentNavGraph === 103 && navPushes[0].val.limitSpeedNavGraph === '_60'
+                && navPushes[1].val.indexSegmentNavGraph === 104 && navPushes[2].val.indexSegmentNavGraph === 105,
+                'v1.3.16 closed-loop active-segment refresh pushes seg 103..105 immediately on 50->60 transition');
+            // Once cluster converges to 60, closed-loop stops sending extra packets
+            const clAfterPush = clSets.length;
+            clBridge.update({ active: true, sliLimit: 60, clusterLimit: 60, country: null }, 14000);
+            await sleep(25);
+            ok(clSets.length === clAfterPush, 'v1.3.16 closed-loop active-segment refresh goes silent once clusterLimit matches sliLimit');
+            clBridge.stop();
         }
 
         if (availCb) availCb(false);

@@ -40,7 +40,7 @@ static const char *TRACE_LOG = "/tmp/bimmer-sli-trace.log";
 static const off_t TRACE_MAX_BYTES = 1048576;
 static const char *MARK_FILE = "/tmp/bimmer-sli.hook";
 static const char *MARK_TMP = "/tmp/bimmer-sli.hook.tmp";
-static const long MARK_EVERY_MS = 2000L;
+static const long MARK_EVERY_MS = 500L;
 static const long SLI_STALE_MS = 5000L;
 static const long COUNTRY_STALE_MS = 15000L;
 static const uint16_t SVC_ADAS = 0xb51d;
@@ -50,13 +50,15 @@ enum {
     METH_MATCH_NG = 20,
     METH_NAV_GRAPH = 21,
     METH_NAV_GRAPH_MAP_DATA = 23,
+    METH_NAV_GRAPH_SPEED = 24,
     METH_SYNC_NG = 25,
     METH_NAV_SYS_INFO = 26,
     METH_SL_PROF_NG2 = 28,
+    METH_NAV_GRAPH_SPEED2 = 43,
     METH_NAV_GRAPH_EXT = 44
 };
 static const long RESYNC_COOLDOWN_MS = 3000L;
-static const int RESYNC_BURST_PACKETS = 6;
+static const int RESYNC_BURST_PACKETS = 8;
 
 /* CommonAPI::SomeIP::Message getters/mutator resolved dynamically from libCommonAPI-SomeIP.so.3.1.12 */
 typedef uint16_t (*msg_u16_fn)(const void *msg);
@@ -129,6 +131,7 @@ static pthread_mutex_t g_state_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_trace_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_mark_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long g_sli_patched;
+static volatile unsigned int g_present_seg;
 static uint8_t g_last_ng_limit;
 static int g_resync_budget;
 static long g_last_resync_ms = -100000L;
@@ -159,16 +162,21 @@ static int update_and_consume_resync(int active, uint8_t cur_ng, int is_sync, in
 }
 
 /* sendMessage is called from several threads: one writer of the marker at a time, the others skip. */
-static void touch_marker(void) {
+static void touch_marker(int force) {
     static long last_ms = -100000;
+    static unsigned int last_seg = 0;
     if (pthread_mutex_trylock(&g_mark_mu) != 0) return;
     long now = mono_ms();
-    if (now - last_ms >= MARK_EVERY_MS) {
+    unsigned int seg = g_present_seg;
+    if (force || seg != last_seg || now - last_ms >= MARK_EVERY_MS) {
         last_ms = now;
+        last_seg = seg;
         int fd = open(MARK_TMP, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (fd >= 0) {
-            char line[64];
-            int n = snprintf(line, sizeof(line), "pid=%ld n=%lu\n", (long)getpid(), g_sli_patched);
+            char line[80];
+            int n = (seg > 0 && seg < 0xfe)
+                ? snprintf(line, sizeof(line), "pid=%ld n=%lu seg=%u\n", (long)getpid(), g_sli_patched, seg)
+                : snprintf(line, sizeof(line), "pid=%ld n=%lu\n", (long)getpid(), g_sli_patched);
             int good = n > 0 && n < (int)sizeof(line) && write(fd, line, (size_t)n) == (ssize_t)n;
             close(fd);
             if (good) (void)rename(MARK_TMP, MARK_FILE);
@@ -297,7 +305,7 @@ static void trace_packet(uint16_t meth, uint32_t len, const uint8_t *before, con
 static void maybe_patch_message(const void *msg) {
     if (!msg) return;
     resolve_syms();
-    touch_marker();
+    touch_marker(0);
     if (!g_get_service_id || !g_get_method_id || !g_get_body_data || !g_get_body_length || !g_set_payload_data) return;
 
     if (g_get_service_id(msg) != SVC_ADAS) return;
@@ -315,6 +323,20 @@ static void maybe_patch_message(const void *msg) {
     memcpy(buf, orig, len);
     int patched = 0;
     int sli_patched = 0;
+    int seg_changed = 0;
+
+    if (meth == METH_MATCH_NG && len == 8) {
+        unsigned int mseg = (orig[2] > 0 && orig[2] < 0xfe) ? (unsigned int)orig[2] : 0U;
+        if (g_present_seg != mseg) {
+            g_present_seg = mseg;
+            seg_changed = 1;
+        }
+    } else if (meth == METH_CUR_SEG_NG2 && len == 11 && orig[0] > 0 && orig[0] < 0xfe) {
+        if (g_present_seg != (unsigned int)orig[0]) {
+            g_present_seg = (unsigned int)orig[0];
+            seg_changed = 1;
+        }
+    }
 
     if (st.active && st.cur_kmh >= 5 && st.cur_kmh <= 250) {
         uint8_t cur_ng = encode_limit_ng(st.cur_kmh);
@@ -354,9 +376,13 @@ static void maybe_patch_message(const void *msg) {
             buf[3] = cur_ng;
             patched = 1;
             sli_patched = 1;
+        } else if ((meth == METH_NAV_GRAPH_SPEED && len == 8) || (meth == METH_NAV_GRAPH_SPEED2 && len == 14)) {
+            if (orig[2] >= 1 && orig[2] <= 29) {
+                buf[2] = cur_ng;
+                patched = 1;
+            }
         } else if (is_sync && do_resync) {
-            /* Burst CyclicCounter + CRC16 offset exceeds DedicatedResyncPackets so AdasMgu fires KILL_ALL & rebuilds Horizon */
-            buf[1] = (uint8_t)(orig[1] + 0x40);
+            /* Keep counterNavGraphSync intact while inverting CRC16 across burst so AdasMgu triggers KILL_ALL */
             buf[2] ^= 0xff;
             buf[3] ^= 0xff;
             patched = 1;
@@ -392,6 +418,7 @@ static void maybe_patch_message(const void *msg) {
     }
 
     if (sli_patched) __sync_fetch_and_add(&g_sli_patched, 1UL);
+    if (seg_changed) touch_marker(1);
     if (patched) {
         g_set_payload_data((void *)msg, buf, len);
         trace_packet(meth, len, orig, buf, 1);

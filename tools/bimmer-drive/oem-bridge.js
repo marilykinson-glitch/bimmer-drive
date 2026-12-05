@@ -22,7 +22,8 @@ const ALERT_REFRESH_MS = 800;
 const COUNTRY_REFRESH_MS = 1000;
 const INIT_RETRY_MS = 30000;
 const CLEAR_RETRY_MS = 300;
-const HOOK_CHECK_MS = 1000;
+const HOOK_CHECK_MS = 400;
+const SEG_REFRESH_MS = 1200;
 const HOOK_STABLE_MS = 60000;
 const HOOK_CARRY_MS = 5000;
 const ADD_UPDATE_DELAY_MS = 150;
@@ -179,7 +180,7 @@ function encodeProfileEnum(kmh) {
 function buildAdasPayloads(limitKmh, nextKmh, nextDistM, seq, fixedIdx) {
     const s = Math.max(0, Math.round(Number(seq) || 0));
     const idx = (fixedIdx !== undefined && fixedIdx !== null)
-        ? Math.max(1, Math.min(250, Math.round(Number(fixedIdx)) || 1))
+        ? Math.max(1, Math.min(253, Math.round(Number(fixedIdx)) || 1))
         : ((s % 250) + 1);
     const cnt = (s % 14) + 1;
     const hasCur = roundLimit5(limitKmh) > 0;
@@ -335,7 +336,7 @@ function createHookMonitor(opts) {
     const stableMs = o.stableMs !== undefined ? o.stableMs : HOOK_STABLE_MS;
     const checkMs = o.checkMs !== undefined ? o.checkMs : HOOK_CHECK_MS;
     const carryMs = o.carryMs !== undefined ? o.carryMs : HOOK_CARRY_MS;
-    const st = { requested: false, loaded: false, carrying: false, confirmed: false, disabled: false, pid: null, count: null };
+    const st = { requested: false, loaded: false, carrying: false, confirmed: false, disabled: false, pid: null, count: null, seg: null };
     let lastCheck = null, sincePid = null, sinceAt = 0, countAt = null;
 
     function confirm() {
@@ -352,21 +353,27 @@ function createHookMonitor(opts) {
         const t = now || Date.now();
         if (lastCheck !== null && t - lastCheck < checkMs && t >= lastCheck) return st;
         lastCheck = t;
-        let pid = null, count = null;
+        let pid = null, count = null, seg = null;
         try {
             st.requested = !!o.envFile && fs.existsSync(o.envFile);
             st.disabled = !!o.disabledFile && fs.existsSync(o.disabledFile);
             if (o.markerFile && (st.requested || libName)) {
-                const m = /^pid=(\d+) n=(\d+)/.exec(fs.readFileSync(o.markerFile, 'utf8'));
+                const raw = fs.readFileSync(o.markerFile, 'utf8');
+                const m = /^pid=(\d+) n=(\d+)/.exec(raw);
                 if (m && Number(m[1]) > 1) {
                     const p = Number(m[1]);
                     if (st.requested ? alive(p) : hasLib(p, libName)) {
                         pid = p;
                         count = Number(m[2]);
+                        const sm = /\bseg=(\d+)/.exec(raw);
+                        if (sm) {
+                            const sv = Number(sm[1]);
+                            if (sv >= 1 && sv <= 253) seg = sv;
+                        }
                     }
                 }
             }
-        } catch (e) { pid = null; count = null; }
+        } catch (e) { pid = null; count = null; seg = null; }
 
         if (pid === null) {
             sincePid = null;
@@ -381,6 +388,7 @@ function createHookMonitor(opts) {
         }
         st.pid = pid;
         st.count = count;
+        st.seg = seg;
         st.loaded = pid !== null;
         st.carrying = st.loaded && countAt !== null && t - countAt < carryMs;
         return st;
@@ -469,6 +477,8 @@ function createOemBridge(opts) {
     let sliBusy = false;
     let sliSentLimit = null;
     let sliSentNext = null;
+    let lastCarriedLimit = null;
+    let lastSegRefreshAt = 0;
     let lastSliAt = 0;
     let sliFileKey = '';
     let lastSliFileAt = 0;
@@ -691,6 +701,34 @@ function createOemBridge(opts) {
         }, (e) => {
             sliBusy = false;
             lastSliAt = now;
+            st.adasError = String((e && e.message) || e).slice(0, 140);
+        });
+    }
+
+    function pushActiveSegment(limitKmh, nextKmh, nextDistM, segIdx, now) {
+        if (!adasPx || !st.adasUp || sliBusy) return;
+        const baseSeg = Math.max(1, Math.min(253, Math.round(Number(segIdx)) || 1));
+        const seg2 = (baseSeg % 253) + 1;
+        const seg3 = (seg2 % 253) + 1;
+        sliBusy = true;
+        lastSegRefreshAt = now;
+        const p1 = buildAdasPayloads(limitKmh, nextKmh, nextDistM, ++seq, baseSeg);
+        const p2 = buildAdasPayloads(limitKmh, nextKmh, nextDistM, ++seq, seg2);
+        const p3 = buildAdasPayloads(limitKmh, nextKmh, nextDistM, ++seq, seg3);
+        p2.navGraph.indexFatherSegmentNavGraph = baseSeg;
+        p3.navGraph.indexFatherSegmentNavGraph = seg2;
+        hub.nativeTick(() => Promise.all([
+            adasPx.setValue('currentSegmentNavGraph2', p1.currentSegmentNavGraph2),
+            adasPx.setValue('speedLimitProfileNavGraph2', p1.speedLimitProfileNavGraph2),
+            adasPx.setValue('navGraph', p1.navGraph),
+            adasPx.setValue('navGraph', p2.navGraph),
+            adasPx.setValue('navGraph', p3.navGraph),
+        ])).then(() => {
+            sliBusy = false;
+            st.sliPushes++;
+            st.adasError = null;
+        }, (e) => {
+            sliBusy = false;
             st.adasError = String((e && e.message) || e).slice(0, 140);
         });
     }
@@ -931,11 +969,21 @@ function createOemBridge(opts) {
             st.sliLimit = lim;
             st.sliNext = nxt;
             if (sliSentLimit !== null) { sliSentLimit = null; sliSentNext = null; }
+            const activeSeg = (sliH && sliH.seg >= 1 && sliH.seg <= 253) ? sliH.seg : null;
+            const hasCluster = w.clusterLimit !== undefined && w.clusterLimit !== null && Number.isFinite(Number(w.clusterLimit));
+            const clusterMismatch = hasCluster && Number(w.clusterLimit) !== lim;
+            const limitChanged = lastCarriedLimit !== null && lastCarriedLimit !== lim;
+            lastCarriedLimit = lim;
+            if (activeSeg && (limitChanged || clusterMismatch) && (limitChanged || t - lastSegRefreshAt >= SEG_REFRESH_MS)) {
+                pushActiveSegment(lim, nxt, ndist, activeSeg, t);
+            }
         } else if (lim) {
+            lastCarriedLimit = null;
             if (lim !== sliSentLimit || nxt !== sliSentNext || t - lastSliAt >= SLI_REFRESH_MS) {
                 pushAdas(lim, nxt, ndist, t);
             }
         } else {
+            lastCarriedLimit = null;
             clearAdas(t);
         }
 
