@@ -694,7 +694,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.14' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.14 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.15' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.15 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -702,7 +702,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.14', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.15', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -1016,7 +1016,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.14'
+    ok(comp.version === '1.3.15'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -1032,7 +1032,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.14 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.15 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1162,10 +1162,10 @@ setInterval(() => {
             vmhud: { connected: true, transport: 'usb', at: new Date(tNow).toISOString(), ago_ms: 100, alert_filtered: { label: 'Cấm dừng - Cấm đỗ', reason: 'non_essential' } },
             camera: {}, bmwmap: {}, shown: [], vmc: {},
         }, { signMode: 'on', signEmpty: 'dashes' });
-        ok(appManifest.version === '1.3.14' && filterSetting && filterSetting.default === 'essential'
+        ok(appManifest.version === '1.3.15' && filterSetting && filterSetting.default === 'essential'
             && appManifest.settings.some((x) => x.key === 'tlaChime' && x.default === 'on')
             && filterRep.lines.some((l) => l.text.indexOf('Đã lọc gọn: Cấm dừng - Cấm đỗ') === 0),
-            'apps/bimmer_drive/app.json v1.3.14 includes signAlertFilter=essential, tlaChime=on, and signReport logs filtered alerts');
+            'apps/bimmer_drive/app.json v1.3.15 includes signAlertFilter=essential, tlaChime=on, and signReport logs filtered alerts');
         BD.vmhud.navAlert = { kind: 'toll_etc', ignored: false, dist: 310, text: 'Trạm thu phí ETC', at: tNow - 10000 };
         const dExpired = BD.decideSigns(ctrlOemPlus, null, false, tNow);
         ok(dExpired.alert === null && dExpired.panelAlert.visible === false && dExpired.mapAlert.visible === false && dExpired.hudAlert.visible === false,
@@ -1450,12 +1450,13 @@ setInterval(() => {
             trafficLightID: 7, trafficLightPositionX: 53, trafficLightColor: 2, trafficLightStatus: 1, trafficLightArrow: 2, qualityRecognitionTrafficLight: 9,
         }, tTl + 600, () => {});
         const dTlOnly = BD.decideSigns(ctrlTl, null, false, tTl + 600);
-        ok(dTlUnconfirmed.oemInject.alert === null
-            && dTlOnly.oemInject.alert && dTlOnly.oemInject.alert.kind === 'tl_green'
-            && dTlOnly.oemInject.alert.dist === 53 && dTlOnly.oemInject.alert.label === BD.tlLabel(2)
+        ok(dTlUnconfirmed.oemInject.tlState === null && dTlUnconfirmed.oemInject.alert === null
+            && dTlOnly.oemInject.alert === null
+            && dTlOnly.oemInject.tlState && dTlOnly.oemInject.tlState.kind === 'tl_green'
+            && dTlOnly.oemInject.tlState.dist === 53 && dTlOnly.oemInject.tlState.label === BD.tlLabel(2)
             && BD.tlAlertKind(0) === 'tl_red' && BD.tlAlertKind(1) === 'tl_yellow'
             && BD.tlAlertKind(2) === 'tl_green' && BD.tlAlertKind(3) === 'tl_red_yellow',
-            'decideSigns confirms KAFAS4 0xd536 after >=600ms and maps 0-based color (0=red,1=yellow,2=green,3=red_yellow)');
+            'decideSigns confirms KAFAS4 0xd536 after >=600ms into tlState while keeping center-cluster EOR alert silent by default');
         // Filters out distant (>130m) and low-quality (<8) traffic lights
         SC.onTrafficLight(BD.camState, {
             trafficLightID: 8, trafficLightPositionX: 200, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
@@ -1465,7 +1466,7 @@ setInterval(() => {
             trafficLightID: 9, trafficLightPositionX: 80, trafficLightColor: 0, qualityRecognitionTrafficLight: 6,
         }, tTl + 800, () => {});
         const dTlLowQ = BD.decideSigns(ctrlTl, null, false, tTl + 800);
-        ok(dTlFar.oemInject.alert === null && dTlLowQ.oemInject.alert === null,
+        ok(dTlFar.oemInject.tlState === null && dTlLowQ.oemInject.tlState === null && dTlFar.oemInject.alert === null && dTlLowQ.oemInject.alert === null,
             'decideSigns filters out distant (>130m) and low-quality (<8) KAFAS4 traffic lights');
         SC.onTrafficLight(BD.camState, {
             trafficLightID: 7, trafficLightPositionX: 55, trafficLightColor: 0, trafficLightStatus: 1, trafficLightArrow: 2, qualityRecognitionTrafficLight: 9,
@@ -1514,8 +1515,8 @@ setInterval(() => {
         const dTlStale = BD.decideSigns(ctrlTl, null, false, tTl + 5100);
         const ctrlTlOff = Object.assign({}, ctrlTl, { signDesired: Object.assign({}, ctrlTl.signDesired, { tlaCountry: 'off' }) });
         const dTlOff = BD.decideSigns(ctrlTlOff, null, false, tTl + 1600);
-        ok(dTlStale.oemInject.alert === null && dTlOff.oemInject.alert === null,
-            'decideSigns clears synthesized traffic_light alert when stale or tlaCountry=off');
+        ok(dTlStale.oemInject.tlState === null && dTlOff.oemInject.tlState === null && dTlStale.oemInject.alert === null && dTlOff.oemInject.alert === null,
+            'decideSigns clears KAFAS4 traffic_light state when stale or tlaCountry=off');
 
         // KAFAS4 hysteresis + ghost rejection + occlusion grace + close clear
         BD._reset();
@@ -1552,11 +1553,12 @@ setInterval(() => {
             trafficLightID: 11, trafficLightPositionX: 69, trafficLightColor: 0, qualityRecognitionTrafficLight: 7,
         }, tHys + 4200, () => {});
         const dHysExpired = BD.decideSigns(ctrlTl, null, false, tHys + 4200);
-        ok(dFreshLowQ.oemInject.alert === null && dFreshFar.oemInject.alert === null
-            && dHysHold.oemInject.alert && dHysHold.oemInject.alert.kind === 'tl_green' && dHysHold.oemInject.alert.dist === 80
-            && dHysAlmost.oemInject.alert && dHysAlmost.oemInject.alert.kind === 'tl_green'
-            && dHysExpired.oemInject.alert === null,
-            'KAFAS4 traffic-light hysteresis preserves good detection through transient q<8 noise and expires after 3.5s');
+        ok(dFreshLowQ.oemInject.tlState === null && dFreshFar.oemInject.tlState === null
+            && dHysHold.oemInject.tlState && dHysHold.oemInject.tlState.kind === 'tl_green' && dHysHold.oemInject.tlState.dist === 80
+            && dHysAlmost.oemInject.tlState && dHysAlmost.oemInject.tlState.kind === 'tl_green'
+            && dHysExpired.oemInject.tlState === null
+            && dHysHold.oemInject.alert === null,
+            'KAFAS4 traffic-light hysteresis preserves good detection through transient q<8 noise and expires after 3.5s without center EOR spam');
 
         // 1. Ghost flash rejection: single q=10 flash + sentinel never triggers or combines across sentinels
         BD._reset();
@@ -1572,8 +1574,8 @@ setInterval(() => {
             trafficLightID: 2, trafficLightPositionX: 55, trafficLightColor: 2, qualityRecognitionTrafficLight: 10,
         }, tHys + 5800, () => {});
         const dGhost2 = BD.decideSigns(ctrlTl, null, false, tHys + 5800);
-        ok(dGhost1.oemInject.alert === null && dGhostDrop.oemInject.alert === null && dGhost2.oemInject.alert === null,
-            'KAFAS4 ghost flash (<600ms) never pops HUD and resets cleanly across sentinels');
+        ok(dGhost1.oemInject.tlState === null && dGhostDrop.oemInject.tlState === null && dGhost2.oemInject.tlState === null,
+            'KAFAS4 ghost flash (<600ms) never triggers tlState and resets cleanly across sentinels');
 
         // 2. Far-occlusion grace (dist >= 25m): holds through <1200ms sentinel dropout, resumes, expires >=1200ms
         BD._reset();
@@ -1595,9 +1597,9 @@ setInterval(() => {
             trafficLightID: 63, trafficLightPositionX: 255, trafficLightColor: 15, qualityRecognitionTrafficLight: 15,
         }, tHys + 8000, () => {});
         const dOccExpire = BD.decideSigns(ctrlTl, null, false, tHys + 9300);
-        ok(dOccHold.oemInject.alert && dOccHold.oemInject.alert.kind === 'tl_red' && dOccHold.oemInject.alert.dist === 80
-            && dOccResume.oemInject.alert && dOccResume.oemInject.alert.kind === 'tl_red' && dOccResume.oemInject.alert.dist === 70
-            && dOccExpire.oemInject.alert === null,
+        ok(dOccHold.oemInject.tlState && dOccHold.oemInject.tlState.kind === 'tl_red' && dOccHold.oemInject.tlState.dist === 80
+            && dOccResume.oemInject.tlState && dOccResume.oemInject.tlState.kind === 'tl_red' && dOccResume.oemInject.tlState.dist === 70
+            && dOccExpire.oemInject.tlState === null,
             'KAFAS4 far-occlusion grace (>=25m) bridges <1.2s dropouts cleanly and expires after 1.2s');
 
         // 3. Immediate close clear (dist < 25m): sentinel clears immediately (0ms grace)
@@ -1613,7 +1615,7 @@ setInterval(() => {
             trafficLightID: 63, trafficLightPositionX: 255, trafficLightColor: 15, qualityRecognitionTrafficLight: 15,
         }, tHys + 10700, () => {});
         const dCloseGone = BD.decideSigns(ctrlTl, null, false, tHys + 10700);
-        ok(dCloseLive.oemInject.alert && dCloseLive.oemInject.alert.kind === 'tl_green' && dCloseGone.oemInject.alert === null,
+        ok(dCloseLive.oemInject.tlState && dCloseLive.oemInject.tlState.kind === 'tl_green' && dCloseGone.oemInject.tlState === null,
             'KAFAS4 clears immediately on sentinel when car is <25m from traffic light');
 
         // 4. Real-drive regression (21:07): "Tốc độ tiếp theo" never masks a red light, and green lights do not spam while cruising (>8 km/h)
@@ -1641,11 +1643,13 @@ setInterval(() => {
             trafficLightID: 13, trafficLightPositionX: 85, trafficLightColor: 0, qualityRecognitionTrafficLight: 10,
         }, tReg + 1400, () => {});
         const dCruisingRed = BD.decideSigns(ctrlTl, null, false, tReg + 1400);
-        ok(dAtFirstLight.alert === null && dAtFirstLight.oemInject.alert && dAtFirstLight.oemInject.alert.kind === 'tl_red'
-            && dStoppedGreen.oemInject.alert && dStoppedGreen.oemInject.alert.kind === 'tl_green'
-            && dCruisingGreen.oemInject.alert === null
-            && dCruisingRed.oemInject.alert && dCruisingRed.oemInject.alert.kind === 'tl_red',
-            'real-drive regression: "Tốc độ tiếp theo" is suppressed, green lights show only when stopped (<=8 km/h), and red lights show while cruising');
+        ok(dAtFirstLight.alert === null && dAtFirstLight.oemInject.alert === null
+            && dAtFirstLight.oemInject.tlState && dAtFirstLight.oemInject.tlState.kind === 'tl_red'
+            && dStoppedGreen.oemInject.tlState && dStoppedGreen.oemInject.tlState.kind === 'tl_green'
+            && dCruisingGreen.oemInject.tlState === null
+            && dCruisingRed.oemInject.tlState && dCruisingRed.oemInject.tlState.kind === 'tl_red'
+            && dCruisingRed.oemInject.alert === null,
+            'real-drive regression: "Tốc độ tiếp theo" is suppressed, center cluster EOR stays free of traffic-light cards, and tlState tracks KAFAS4 cleanly');
         const srTl = L.signReport({
             limit: 60, symbol: 60, source: 'vmhud', shown: ['oem'],
             vmhud: { connected: true, transport: 'usb', model: 'H1N', limit: 60, at: new Date(tReg).toISOString(), ago_ms: 100 },
@@ -1919,8 +1923,8 @@ setInterval(() => {
             BD.decideSigns(mkCtrl(0), null, false, t0);
             setTl(24, 0, 69, 10, t0 - 1000, t0 + 2500);
             const rArmed = BD.decideSigns(mkCtrl(0), null, false, t0 + 2500);
-            ok(rArmed.oemInject.alert && rArmed.oemInject.alert.kind === 'tl_red' && rArmed.oemInject.chimeSeq === 0,
-                'v1.3.14 shows tl_red while stopped at red light without premature chime');
+            ok(rArmed.oemInject.alert === null && rArmed.oemInject.tlState && rArmed.oemInject.tlState.kind === 'tl_red' && rArmed.oemInject.chimeSeq === 0,
+                'v1.3.15 tracks tl_red in tlState while stopped at red light without center EOR card or premature chime');
 
             // 1.2s transient green flicker (like 08:05:53 #24) must NOT chime
             setTl(24, 2, 69, 10, t0 + 3000, t0 + 3600);
@@ -1938,20 +1942,21 @@ setInterval(() => {
             const rChime1 = BD.decideSigns(mkCtrl(0), null, false, t0 + 8050);
             const rChime2 = BD.decideSigns(mkCtrl(0), null, false, t0 + 9000);
             ok(rChime1.oemInject.chimeSeq === 1 && rChime2.oemInject.chimeSeq === 1
-                && rChime1.oemInject.alert && rChime1.oemInject.alert.kind === 'tl_green',
-                'v1.3.14 fires green-light drive-off chime exactly once per stop after >=1.35s green confirmation');
+                && rChime1.oemInject.alert === null
+                && rChime1.oemInject.tlState && rChime1.oemInject.tlState.kind === 'tl_green',
+                'v1.3.15 fires green-light drive-off chime exactly once per stop after >=1.35s green confirmation without center EOR card');
 
             // Driver accelerates through intersection (spd=12 km/h) and camera flickers red (#24 @ 55m): must be suppressed!
             setTl(24, 0, 55, 10, t0 + 9200, t0 + 9800);
             const rPassFlicker = BD.decideSigns(mkCtrl(12), null, false, t0 + 9800);
-            ok(rPassFlicker.oemInject.alert === null,
-                'v1.3.14 pass-through lock suppresses false tl_red flicker while accelerating through green intersection');
+            ok(rPassFlicker.oemInject.tlState === null && rPassFlicker.oemInject.tlDist === 0 && rPassFlicker.oemInject.alert === null,
+                'v1.3.15 pass-through lock suppresses false tl_red flicker while accelerating through green intersection');
 
             // New distant red light ahead (#25 @ 120m > passMaxDist + 25): unlocks immediately!
             setTl(25, 0, 120, 10, t0 + 10000, t0 + 10600);
             const rNextLight = BD.decideSigns(mkCtrl(25), null, false, t0 + 10600);
-            ok(rNextLight.oemInject.alert && rNextLight.oemInject.alert.kind === 'tl_red' && rNextLight.oemInject.alert.dist === 120,
-                'v1.3.14 pass-through lock unlocks cleanly when approaching a new distant red light ahead');
+            ok(rNextLight.oemInject.alert === null && rNextLight.oemInject.tlState && rNextLight.oemInject.tlState.kind === 'tl_red' && rNextLight.oemInject.tlState.dist === 120 && rNextLight.oemInject.tlDist === 120,
+                'v1.3.15 pass-through lock unlocks cleanly when approaching a new distant red light ahead');
             BD._reset();
         }
 

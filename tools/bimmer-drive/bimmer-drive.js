@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.14';
+const VERSION = '1.3.15';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -91,7 +91,7 @@ const PREVIEW_LIMIT = 60;
 const SIGN_DEFAULTS = {
     mode: 'on', place: 'oem', show: 'both', side: 'right', hudSide: 'left', size: 'medium',
     source: 'auto', warn: '5', camera: 'on', probe: 'off', bmwmap: 'on',
-    empty: 'dashes', frontcam: 'on', minLimit: '10', tlaCountry: 'de', tlaChime: 'on', alertFilter: 'essential',
+    empty: 'dashes', frontcam: 'on', minLimit: '10', tlaCountry: 'de', tlaChime: 'on', tlaCard: 'off', alertFilter: 'essential',
 };
 const WARN_MAP = { off: null, '0': 0, '5': 5, '10': 10 };
 
@@ -956,6 +956,7 @@ function readControlState(app, now) {
         minLimit: Number(sv.minLimit) === 5 ? 5 : 10,
         tlaCountry: sv.tlaCountry === 'off' ? 'off' : sv.tlaCountry === 'us' ? 'us' : 'de',
         tlaChime: sv.tlaChime === 'off' ? 'off' : 'on',
+        tlaCard: sv.tlaCard === 'on' ? 'on' : 'off',
         alertFilter: vmHud.ALERT_FILTER_MODES.indexOf(sv.alertFilter) >= 0 ? sv.alertFilter : 'essential',
         warn: Object.prototype.hasOwnProperty.call(WARN_MAP, String(sv.warn)) ? WARN_MAP[String(sv.warn)] : 5,
         panelPos: pos('panelX', 'panelY'),
@@ -1220,12 +1221,19 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
         ? updateTrafficLightAssist(tlCandidate, spd, chimeEnabled, now)
         : { shownTl: null, rawTlDist: 0, chimeSeq: tlTracker.chimeSeq };
     const tlFresh = tlaOut.shownTl;
+    const tlState = tlFresh ? {
+        kind: tlAlertKind(tlFresh.color),
+        label: tlLabel(tlFresh.color),
+        dist: tlFresh.dist,
+        color: Number(tlFresh.color),
+    } : null;
     const oemInject = {
         active: isOemNative && d.on,
         sliLimit: vmSliLimit,
         sliNext: vmSliLimit && vmhudFresh && vmhud.next ? vmhud.next : null,
         sliNextDist: vmSliLimit && vmhudFresh && vmhud.nextDist ? vmhud.nextDist : null,
         tlDist: tlaOut.rawTlDist || 0,
+        tlState: tlState,
         chimeEnabled: chimeEnabled,
         chimeSeq: tlaOut.chimeSeq,
         alert: (d.alertFilter === 'off') ? null : ((isOemNative && d.on && !placing && alert) ? {
@@ -1233,10 +1241,10 @@ function decideSigns(ctrl, nativeState, nativeFresh, now) {
             label: vmHud.alertHint(alert) || 'Camera phía trước',
             dist: alert.dist || null,
             speed: alert.speed || null,
-        } : (tlFresh ? {
-            kind: tlAlertKind(tlFresh.color),
-            label: tlLabel(tlFresh.color),
-            dist: tlFresh.dist,
+        } : (d.tlaCard === 'on' && tlState ? {
+            kind: tlState.kind,
+            label: tlState.label,
+            dist: tlState.dist,
             speed: null,
         } : null)),
         speedKmh: spd,

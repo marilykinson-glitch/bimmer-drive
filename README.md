@@ -6,7 +6,7 @@ Kho ứng dụng thế hệ mới hợp nhất cụm hiển thị **Đồng hồ
 
 ## 1. Các thành phần trong kho (`mgu-repo.json`)
 
-### 1.1. `Camera & VietMap` (`bimmer_drive` + trợ thủ `bimmer-drive` `1.3.14`)
+### 1.1. `Camera & VietMap` (`bimmer_drive` + trợ thủ `bimmer-drive` `1.3.15`)
 Hợp nhất **3 ứng dụng & 3 dịch vụ chạy ngầm trước đây** (`Camera xi nhan` + `Biển báo VietMap` + `VietMap trên đồng hồ`) vào **1 ứng dụng giao diện 5 tab** và **1 dịch vụ gốc duy nhất**:
 
 * **Camera gương theo xi nhan & Camera trước AR dẫn đường:**
@@ -14,7 +14,7 @@ Hợp nhất **3 ứng dụng & 3 dịch vụ chạy ngầm trước đây** (`C
   * Tự hiện Camera trước khi chạy chậm (`< 30` / `< 60 km/h` có trễ chống nhấp nháy bản đồ) hoặc khi sắp tới ngã rẽ dẫn đường kèm **mũi tên AR & tên đường tiếng Việt** (tương thích Bản đồ BMW, Apple CarPlay, Android Auto).
   * Hỗ trợ hiện đồng thời cả Camera trước và Camera gương lúc bật xi nhan ở ngã tư.
 * **Biển báo tốc độ, Đèn giao thông KAFAS4 & Cảnh báo camera nguyên bản BMW (`0xb51d` / `0xfb35`):**
-  * **Chế độ Nguyên bản BMW (mặc định):** Bơm trực tiếp biển tốc độ xuống kênh `ADAS` (`0xb51d` kèm đồng bộ lại cây Horizon tức thì khi đổi tốc độ đường) và 35 biểu tượng cảnh báo màu VietMap + đèn giao thông `KAFAS4` (`0xd536`) lên kênh `ProjectedModeGuiding` (`0xfb35`), giữ nguyên đồng hồ áp suất lốp TPMS bên phải và mở khóa hoàn toàn kính lái HUD.
+  * **Chế độ Nguyên bản BMW (mặc định):** Bơm trực tiếp biển tốc độ xuống kênh `ADAS` (`0xb51d` kèm đồng bộ lại cây Horizon tức thì khi đổi tốc độ đường, nuôi gói `navGraphExtended` mở đèn giao thông nguyên bản cho hộp `SAS3`, và nhắc chuông iDrive `GongPlayer` khi đèn đỏ chuyển xanh) cùng 35 biểu tượng cảnh báo màu VietMap lên kênh `ProjectedModeGuiding` (`0xfb35`), giữ nguyên đồng hồ áp suất lốp TPMS bên phải, tên đường ở giữa đồng hồ và mở khóa hoàn toàn kính lái HUD.
   * Nhận biển báo tốc độ, tên đường hiện tại và cảnh báo phía trước trực tiếp từ **VietMap Live** qua cầu nối USB giả lập HUD (`firmware/vm-hud-esp32`, hoặc BLE GATT khi xe hỗ trợ BlueZ), không cần mở bong bóng trên điện thoại hay đọc màn hình CarPlay.
   * Bộ lọc thông minh tự loại bỏ cảnh báo phụ nội đô (`Cấm đỗ`, `Trạm dừng`, `Trạm thu phí`, thông báo chuyển tốc độ) và tắt thẻ đèn xanh khi xe đang lăn bánh để luôn giữ sạch tên đường dưới đáy đồng hồ.
   * Tuỳ chọn 4 chế độ nguồn thông minh trong **Cài đặt -> Biển báo tốc độ**:
