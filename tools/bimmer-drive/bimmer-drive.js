@@ -29,7 +29,7 @@ const vmHud = require('./vm-hud');
 const dbusBluezHud = require('./dbus-bluez-hud');
 const oemBridge = require('./oem-bridge');
 
-const VERSION = '1.3.12';
+const VERSION = '1.3.13';
 const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
 
 const CFG = {
@@ -1484,14 +1484,32 @@ function run() {
             log('vm-hud (' + transport + '): connected ' + vmhud.model);
         } else if (ev.kind === 'camera') {
             vmhud.connected = true;
-            const newLimit = ev.limit ? ev.limit : null;
+            const split = Array.isArray(ev.cams) ? vmHud.splitCams(ev.cams) : { known: false, limit: null, alert: null };
+            const newLimit = split.limit || (ev.limit ? ev.limit : null);
             if (vmhud.limit !== newLimit) log('vm-hud (' + transport + '): sign -> ' + (newLimit || 'none'));
             vmhud.limit = newLimit;
             vmhud.next = ev.next || null;
             vmhud.nextDist = ev.nextDist !== undefined ? ev.nextDist : null;
             vmhud.camType = ev.camType !== undefined ? ev.camType : null;
             vmhud.camDist = ev.camDist !== undefined ? ev.camDist : null;
-            vmhud.hint = ev.hint || null;
+            if (split.known) {
+                const prevAlert = vmhud.alert;
+                vmhud.alert = split.alert;
+                if (!vmhud.alert) {
+                    vmhud.alertLastDist = null;
+                    if (vmhud.navAlert && (now - vmhud.navAlert.at) > 4000) vmhud.navAlert = null;
+                } else {
+                    if (vmhud.alertLastDist !== null && vmhud.alert.dist > vmhud.alertLastDist + 80
+                        && vmhud.navAlert && (now - vmhud.navAlert.at) > 2000) {
+                        vmhud.navAlert = null;
+                    }
+                    vmhud.alertLastDist = vmhud.alert.dist;
+                }
+                if ((prevAlert ? prevAlert.type : null) !== (vmhud.alert ? vmhud.alert.type : null)) {
+                    log('vm-hud (' + transport + '): camera ' + (vmhud.alert ? 'type ' + vmhud.alert.type + ' in ' + vmhud.alert.dist + ' m' + (vmhud.alert.speed ? ', ' + vmhud.alert.speed + ' km/h' : '') : 'passed'));
+                }
+            }
+            vmhud.hint = vmHud.alertHint(vmHud.mergeAlerts(vmhud.alert, freshNavAlert(now))) || ev.hint || null;
         } else if (ev.kind === 'nav' && ev.nav) {
             vmhud.connected = true;
             applyNavPayload(ev.nav, now);

@@ -229,7 +229,7 @@ function parseNavTailChunk(buf) {
         if (hasCtrlByte(buf, i + 1, nlen)) continue;
         const nextRoad = buf.slice(i + 1, i + 1 + nlen).toString('utf8');
         if (nextRoad.indexOf('\uFFFD') >= 0) continue;
-        if (!classifyNavAlert(nextRoad)) continue;
+        if (!classifyNavAlert(nextRoad) && !isIgnoredNavText(nextRoad)) continue;
         const clenOff = i + 1 + nlen;
         const clen = buf[clenOff];
         if (clen > 80 || clenOff + 1 + clen > buf.length) continue;
@@ -429,9 +429,10 @@ function createProtocol(opts) {
 
     function handleCameraTuples(tuples) {
         if (!tuples.length) return;
+        const cams = tuples.map((t) => [t.camType, t.dist, t.speed]);
         const valid = tuples.filter((t) => t.speed >= 5 && t.speed <= 199);
         if (!valid.length) {
-            onUpdate({ kind: 'camera', limit: 0, camType: tuples[0].camType, camDist: tuples[0].dist, next: null, nextDist: null, hint: null });
+            onUpdate({ kind: 'camera', limit: 0, camType: tuples[0].camType, camDist: tuples[0].dist, next: null, nextDist: null, hint: null, cams });
             return;
         }
         let chosen = valid.find((t) => t.dist === 0);
@@ -453,6 +454,7 @@ function createProtocol(opts) {
             next: nextItem ? nextItem.speed : null,
             nextDist: nextItem ? nextItem.dist : null,
             hint: camTypeHint(chosen.camType),
+            cams,
         });
     }
 

@@ -6,15 +6,17 @@ Kho ứng dụng thế hệ mới hợp nhất cụm hiển thị **Đồng hồ
 
 ## 1. Các thành phần trong kho (`mgu-repo.json`)
 
-### 1.1. `Camera & VietMap` (`bimmer_drive` + trợ thủ `bimmer-drive` `1.2.0`)
+### 1.1. `Camera & VietMap` (`bimmer_drive` + trợ thủ `bimmer-drive` `1.3.13`)
 Hợp nhất **3 ứng dụng & 3 dịch vụ chạy ngầm trước đây** (`Camera xi nhan` + `Biển báo VietMap` + `VietMap trên đồng hồ`) vào **1 ứng dụng giao diện 5 tab** và **1 dịch vụ gốc duy nhất**:
 
 * **Camera gương theo xi nhan & Camera trước AR dẫn đường:**
   * Tự hiện camera gương Trái / Phải ngay trong vòng đồng hồ tốc độ / vòng tua khi bật xi nhan (hỗ trợ gạt nhẹ 3 nháy, tự dịu viền ban đêm, nhả tức thì khi vào số lùi `R`, khóa khoảng cách an toàn chống kẹt xi nhan).
   * Tự hiện Camera trước khi chạy chậm (`< 30` / `< 60 km/h` có trễ chống nhấp nháy bản đồ) hoặc khi sắp tới ngã rẽ dẫn đường kèm **mũi tên AR & tên đường tiếng Việt** (tương thích Bản đồ BMW, Apple CarPlay, Android Auto).
   * Hỗ trợ hiện đồng thời cả Camera trước và Camera gương lúc bật xi nhan ở ngã tư.
-* **Biển báo tốc độ & Cảnh báo camera thông minh trên Đồng hồ, Camera trước & HUD:**
-  * Nhận biển báo tốc độ và cảnh báo camera phía trước trực tiếp từ **VietMap Live** qua cầu nối USB giả lập HUD (`firmware/vm-hud-esp32`, hoặc BLE GATT khi xe hỗ trợ BlueZ), không cần mở bong bóng trên điện thoại hay đọc màn hình CarPlay.
+* **Biển báo tốc độ, Đèn giao thông KAFAS4 & Cảnh báo camera nguyên bản BMW (`0xb51d` / `0xfb35`):**
+  * **Chế độ Nguyên bản BMW (mặc định):** Bơm trực tiếp biển tốc độ xuống kênh `ADAS` (`0xb51d` kèm đồng bộ lại cây Horizon tức thì khi đổi tốc độ đường) và 35 biểu tượng cảnh báo màu VietMap + đèn giao thông `KAFAS4` (`0xd536`) lên kênh `ProjectedModeGuiding` (`0xfb35`), giữ nguyên đồng hồ áp suất lốp TPMS bên phải và mở khóa hoàn toàn kính lái HUD.
+  * Nhận biển báo tốc độ, tên đường hiện tại và cảnh báo phía trước trực tiếp từ **VietMap Live** qua cầu nối USB giả lập HUD (`firmware/vm-hud-esp32`, hoặc BLE GATT khi xe hỗ trợ BlueZ), không cần mở bong bóng trên điện thoại hay đọc màn hình CarPlay.
+  * Bộ lọc thông minh tự loại bỏ cảnh báo phụ nội đô (`Cấm đỗ`, `Trạm dừng`, `Trạm thu phí`, thông báo chuyển tốc độ) và tắt thẻ đèn xanh khi xe đang lăn bánh để luôn giữ sạch tên đường dưới đáy đồng hồ.
   * Tuỳ chọn 4 chế độ nguồn thông minh trong **Cài đặt -> Biển báo tốc độ**:
     1. **Tự động (mặc định):** Camera KAFAS BMW -> VietMap HUD -> Bản đồ gốc BMW.
     2. **Ưu tiên VietMap HUD -> BMW:** Ưu tiên biển tốc độ khu dân cư từ VietMap Live (qua USB/BLE HUD), tự chuyển về Camera & Bản đồ BMW khi chưa nối HUD.
@@ -27,7 +29,7 @@ Hợp nhất **3 ứng dụng & 3 dịch vụ chạy ngầm trước đây** (`C
 * **Mục `Cài đặt` tinh gọn chuẩn iDrive 7 (5 dòng duy nhất, không cần cuộn):**
   * Toàn bộ tuỳ chọn được gom thông minh thành **4 nhóm gọn gàng** (`Camera gương xi nhan`, `Camera trước & Mũi tên AR`, `Biển báo tốc độ`, `Tương thích phần cứng camera`) + `Màu giao diện`, tự ẩn các mục con không liên quan.
 
-### 1.2. `MGU Studio` (`anh_dai_dien` + trợ thủ `anh-dai-dien` `1.0.1` — Chế độ Ngủ Đông 0 RAM)
+### 1.2. `MGU Studio` (`anh_dai_dien` + trợ thủ `anh-dai-dien` `1.0.3` — Chế độ Ngủ Đông 0 RAM)
 * Đổi ảnh đại diện hồ sơ người lái, hình xe 3D/2D đúng màu sơn hãng và video màn hình khởi động từ điện thoại qua mã QR + PIN.
 * **Cơ chế Ngủ Đông On-Demand:** Trợ thủ `anh-dai-dien.service` **không chạy ngầm 24/7** lúc lái xe (**0 MB RAM, 0% CPU, đóng cổng mạng `8137`**). Chỉ khi mở `MGU Studio` trên màn hình xe, `bimmer-drive` mới tự đánh thức trợ thủ trong `1–2 giây` và tự tắt sạch sau 10 phút không thao tác.
 

@@ -350,7 +350,7 @@ mgu.run({
             const auxCfg = p.aux ? L.auxConfig(s, targets, p.aux) : null;
             const appSpd = st && st.speed_own === false && kmhNow !== null ? Math.round(kmhNow * 10) / 10 : undefined;
 
-            const body = JSON.stringify({ view: p.view, config: viewCfg, ar, aux: auxCfg, signs, vmc, preview: preview ? (dragSign || 1) : 0 });
+            const body = JSON.stringify({ view: p.view, config: viewCfg, ar, aux: auxCfg, signs, vmc, preview: preview ? (dragSign || 1) : 0, speed: appSpd !== undefined ? Math.round(appSpd) : undefined });
             const active = p.view !== 'none' || !!preview;
             const intervalMs = dragSign ? 80 : HEARTBEAT_MS;
             if (body !== lastControlBody || (active && now - lastWriteAt >= intervalMs)) {

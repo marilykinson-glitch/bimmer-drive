@@ -562,8 +562,9 @@ function signReport(st, s) {
             const adasTxt = oem.adasUp
                 ? (oem.sliLimit ? 'đang bơm ' + oem.sliLimit + ' km/h' : 'SLI sẵn sàng')
                 : (oem.adasError ? oem.adasError : 'chờ SignalGateway');
+            const isTlAlert = !!(oem.alertKind && (/^tl_|^traffic_light$/.test(String(oem.alertKind))));
             const pmgTxt = oem.pmgUp
-                ? (oem.alertKind ? (' · cam ' + (oem.alertDist ? oem.alertDist + ' m' : 'đang báo')) : ' · Cam sẵn sàng')
+                ? (oem.alertKind ? (' · ' + (isTlAlert ? 'đèn ' : 'cam ') + (oem.alertDist ? oem.alertDist + ' m' : 'đang báo')) : ' · Cam sẵn sàng')
                 : (oem.pmgError ? (' · ' + oem.pmgError) : '');
             const ctryTxt = oem.country
                 ? (' · vùng ' + String(oem.country).toUpperCase())

@@ -691,7 +691,7 @@ setInterval(() => {
     await sleep(400);
 
     const st0 = JSON.parse(fs.readFileSync(path.join(runDir, 'status.json'), 'utf8'));
-    ok(st0.version === '1.3.12' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.12 coordinator uses native OEM injection without opening panel/hud overlays');
+    ok(st0.version === '1.3.13' && st0.shown.indexOf('oem') >= 0 && st0.cluster_target === null && st0.geometry.place === 'oem', 'v1.3.13 coordinator uses native OEM injection without opening panel/hud overlays');
     ok(st0.phone === undefined && st0.pairing === undefined && st0.port === undefined && st0.firewall === undefined && st0.screen === undefined,
         'status.json omits obsolete phone, pairing, port, firewall, and screen fields');
     ok(selectedAdapter === '/org/bluez/hci1' && seenAliasWrites.length === 0, 'dbus-bluez-hud prefers secondary hci1 over hci0 and never renames Adapter1.Alias');
@@ -699,7 +699,7 @@ setInterval(() => {
     ok(fullHudReply.toString('utf8').indexOf('MODEL:H1N,HW:1.0,FW:1.0,PROTOCOL:2.2.2') >= 0, 'dbus-bluez-hud emits chunked PropertiesChanged HUDInfo reply over D-Bus');
     ok(st0.vmhud && st0.vmhud.connected === true && st0.vmhud.bleState === 'advertising' && st0.vmhud.bleDetail === 'hci1 ok' && st0.vmhud.limit === 80 && st0.limit === 80 && st0.source === 'vmhud',
         'Live BlueZ GATT VietMap HUD connection updates cluster sign to 80 km/h with source=vmhud');
-    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.12', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
+    ok(fs.lstatSync(compatDir).isSymbolicLink() && JSON.parse(fs.readFileSync(path.join(compatDir, 'status.json'), 'utf8')).version === '1.3.13', 'leftover /run/vietmap-signs directory replaced cleanly with symlink');
 
     // Test ESP32 USB Serial Bridge: must IGNORE BMW internal ttyACM0 (no allowlisted idVendor) and ACCEPT ESP32 VID 303a
     const mockSysTty = path.join(tmp, 'sys-tty');
@@ -836,12 +836,20 @@ setInterval(() => {
             && rfTail2.indexOf('Cấm dừng - Cấm đỗ') >= 0 && rfTail2.indexOf('Đường Số 1C') >= 0,
             'createRawFilter reassembles continuation chunks and emits rx 40-tail summary');
 
-        // Reject random noise and non-alert street captions
+        // Reject random noise and non-alert street captions, while keeping ignored speed-ahead captions + road name
         const nonAlertB = Buffer.from('Đường Nguyễn Văn Linh', 'utf8');
         const nonAlertPkt = Buffer.concat([camDistB, Buffer.from([nonAlertB.length]), nonAlertB, Buffer.from([0])]);
         const binNoise = Buffer.from([0x10, 0xFF, 0xFE, 0xFD, 0x80, 0x90, 0x05, 0x01, 0x02, 0x03, 0x04, 0x05]);
-        ok(VH.parseNavTailChunk(nonAlertPkt) === null && VH.parseNavTailChunk(binNoise) === null,
-            'parseNavTailChunk ignores random binary noise and plain non-alert street names');
+        const nextSpdB = Buffer.from('Tốc độ tiếp theo', 'utf8');
+        const nextSpdCurB = Buffer.from('Đường Số 16', 'utf8');
+        const nextSpdTail = VH.parseNavTailChunk(Buffer.concat([rgbNoise, camDistB, Buffer.from([nextSpdB.length]), nextSpdB, Buffer.from([nextSpdCurB.length]), nextSpdCurB, Buffer.alloc(8)]));
+        const protoEvs = [];
+        const pTest = VH.createProtocol({ onUpdate: (e) => protoEvs.push(e), subscribeDelayMs: 0 });
+        pTest.feed(VH.buildC3Frame(0x01, Buffer.from([0x00, 0x00, 0x00, 60, 0x01, 0x00, 180, 60])));
+        ok(VH.parseNavTailChunk(nonAlertPkt) === null && VH.parseNavTailChunk(binNoise) === null
+            && nextSpdTail && nextSpdTail.nextRoad === 'Tốc độ tiếp theo' && nextSpdTail.currentRoad === 'Đường Số 16'
+            && protoEvs.length === 1 && Array.isArray(protoEvs[0].cams) && protoEvs[0].cams.length === 2 && protoEvs[0].cams[1][1] === 180,
+            'parseNavTailChunk recovers speed-ahead caption + road name and createProtocol forwards cams tuples for BLE parity');
     }
 
     // classifyNavAlert across all 35 alert kinds, disambiguation, and normal streets
@@ -1005,7 +1013,7 @@ setInterval(() => {
     // Verify component.json files exist on disk and obsolete OCR files are removed
     const comp = JSON.parse(fs.readFileSync(path.join(__dirname, '../tools/bimmer-drive/component.json'), 'utf8'));
     const compFiles = comp.files.map((f) => f.path);
-    ok(comp.version === '1.3.12'
+    ok(comp.version === '1.3.13'
         && compFiles.indexOf('alert-icons.json') >= 0
         && compFiles.indexOf('oem-bridge.js') >= 0
         && compFiles.indexOf('oem-icons.js') >= 0
@@ -1021,7 +1029,7 @@ setInterval(() => {
         && comp.restart.indexOf('navcontroller.service') < 0
         && compFiles.every((f) => fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f)))
         && ['signread.js', 'jpeg.js', 'digit-templates.json'].every((f) => compFiles.indexOf(f) < 0 && !fs.existsSync(path.join(__dirname, '../tools/bimmer-drive', f))),
-        'component.json v1.3.12 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
+        'component.json v1.3.13 lists oem-bridge.js, oem-icons.js, libbimmer-sli.so, libbimmer-icon.so, boot guards & dropins safely');
 
     const sockPath = path.join(runDir, 'app', 'ctl.sock');
     ok(fs.existsSync(sockPath), 'Unix control socket ctl.sock created');
@@ -1151,9 +1159,9 @@ setInterval(() => {
             vmhud: { connected: true, transport: 'usb', at: new Date(tNow).toISOString(), ago_ms: 100, alert_filtered: { label: 'Cấm dừng - Cấm đỗ', reason: 'non_essential' } },
             camera: {}, bmwmap: {}, shown: [], vmc: {},
         }, { signMode: 'on', signEmpty: 'dashes' });
-        ok(appManifest.version === '1.3.12' && filterSetting && filterSetting.default === 'essential'
+        ok(appManifest.version === '1.3.13' && filterSetting && filterSetting.default === 'essential'
             && filterRep.lines.some((l) => l.text.indexOf('Đã lọc gọn: Cấm dừng - Cấm đỗ') === 0),
-            'apps/bimmer_drive/app.json v1.3.12 includes signAlertFilter=essential and signReport logs filtered alerts');
+            'apps/bimmer_drive/app.json v1.3.13 includes signAlertFilter=essential and signReport logs filtered alerts');
         BD.vmhud.navAlert = { kind: 'toll_etc', ignored: false, dist: 310, text: 'Trạm thu phí ETC', at: tNow - 10000 };
         const dExpired = BD.decideSigns(ctrlOemPlus, null, false, tNow);
         ok(dExpired.alert === null && dExpired.panelAlert.visible === false && dExpired.mapAlert.visible === false && dExpired.hudAlert.visible === false,
@@ -1634,6 +1642,13 @@ setInterval(() => {
             && dCruisingGreen.oemInject.alert === null
             && dCruisingRed.oemInject.alert && dCruisingRed.oemInject.alert.kind === 'tl_red',
             'real-drive regression: "Tốc độ tiếp theo" is suppressed, green lights show only when stopped (<=8 km/h), and red lights show while cruising');
+        const srTl = L.signReport({
+            limit: 60, symbol: 60, source: 'vmhud', shown: ['oem'],
+            vmhud: { connected: true, transport: 'usb', model: 'H1N', limit: 60, at: new Date(tReg).toISOString(), ago_ms: 100 },
+            oem: { adasUp: true, sliLimit: 60, pmgUp: true, alertKind: 'tl_red', alertDist: 29, country: 'de' },
+        }, { signMode: 'on', signPlace: 'oem', signSource: 'auto' });
+        ok(srTl.lines.some((l) => l.text.indexOf('đèn 29 m') >= 0),
+            'signReport labels active OEM traffic-light alerts as "đèn <m>" instead of "cam <m>"');
         BD._reset();
 
         // ---- 3g. LD_PRELOAD hook monitor, boot guards & 0xb51d hand-over ----
